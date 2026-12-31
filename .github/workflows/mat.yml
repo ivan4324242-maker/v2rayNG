@@ -73,6 +73,8 @@ jobs:
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.draw.blur
+          import androidx.compose.ui.draw.shadow
           import androidx.compose.ui.graphics.Color
           import androidx.compose.ui.text.font.FontWeight
           import androidx.compose.ui.unit.dp
@@ -220,31 +222,80 @@ jobs:
                           }
                       }
                   }
+                  // Layered glass dock: translucent material, soft internal glow and specular highlights.
+                  // The blurred glow is decorative; Android Compose does not provide true backdrop blur here.
                   val glass = RoundedCornerShape(32.dp)
-                  Row(
-                      Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(glass)
-                          .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))))
-                          .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.06f))), glass)
-                          .padding(6.dp),
-                      horizontalArrangement = Arrangement.spacedBy(6.dp)
+                  Box(
+                      Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth()
+                          .shadow(24.dp, glass)
+                          .clip(glass)
+                          .background(
+                              Brush.verticalGradient(
+                                  listOf(
+                                      Color(0xE6FFFFFF).copy(alpha = 0.20f),
+                                      Color(0xCC26343B).copy(alpha = 0.88f),
+                                      Color(0xE610171C).copy(alpha = 0.96f)
+                                  )
+                              )
+                          )
+                          .border(
+                              1.dp,
+                              Brush.verticalGradient(
+                                  listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.07f))
+                              ),
+                              glass
+                          )
                   ) {
-                      listOf(
-                          "Главная" to R.drawable.ic_play_24dp,
-                          "Серверы" to R.drawable.ic_routing_24dp,
-                          "Настройки" to R.drawable.ic_settings_24dp
-                      ).forEachIndexed { i, (label, icon) ->
-                          val active = tab == i
-                          val fill by animateColorAsState(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent, tween(250), label = "tab")
-                          val tint = if (active) Accent else Muted
-                          Column(
-                              Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(fill)
-                                  .selectable(selected = active, role = Role.Tab) { tab = i }
-                                  .padding(vertical = 9.dp),
-                              horizontalAlignment = Alignment.CenterHorizontally
-                          ) {
-                              Icon(painterResource(icon), null, tint = tint)
-                              Text(label, color = tint, fontSize = 12.sp)
+                      // Soft blurred highlights inside the glass surface.
+                      Box(Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 2.dp).size(92.dp, 34.dp)
+                          .blur(22.dp).background(Color.White.copy(alpha = 0.13f), CircleShape))
+                      Box(Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 2.dp).size(76.dp, 28.dp)
+                          .blur(20.dp).background(Accent.copy(alpha = 0.10f), CircleShape))
+
+                      Row(
+                          Modifier.fillMaxWidth().padding(6.dp),
+                          horizontalArrangement = Arrangement.spacedBy(6.dp)
+                      ) {
+                          listOf(
+                              "Главная" to R.drawable.ic_play_24dp,
+                              "Серверы" to R.drawable.ic_routing_24dp,
+                              "Настройки" to R.drawable.ic_settings_24dp
+                          ).forEachIndexed { i, (label, icon) ->
+                              val active = tab == i
+                              val fill by animateColorAsState(
+                                  if (active) Color.White.copy(alpha = 0.19f) else Color.Transparent,
+                                  tween(320), label = "tabGlass"
+                              )
+                              val tint by animateColorAsState(if (active) Accent else Muted, tween(260), label = "tabTint")
+                              val tabShape = RoundedCornerShape(26.dp)
+                              Column(
+                                  Modifier.weight(1f).clip(tabShape)
+                                      .background(
+                                          if (active) Brush.verticalGradient(
+                                              listOf(Color.White.copy(alpha = 0.20f), fill, Color.White.copy(alpha = 0.045f))
+                                          ) else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                                      )
+                                      .border(
+                                          if (active) 1.dp else 0.dp,
+                                          if (active) Color.White.copy(alpha = 0.25f) else Color.Transparent,
+                                          tabShape
+                                      )
+                                      .selectable(selected = active, role = Role.Tab) { tab = i }
+                                      .padding(vertical = 9.dp),
+                                  horizontalAlignment = Alignment.CenterHorizontally
+                              ) {
+                                  Icon(painterResource(icon), null, tint = tint)
+                                  Text(label, color = tint, fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                              }
                           }
+                      }
+
+                      Canvas(Modifier.matchParentSize()) {
+                          val inset = 24.dp.toPx()
+                          drawLine(
+                              Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.58f), Color.White.copy(alpha = 0.18f), Color.Transparent)),
+                              Offset(inset, 1.dp.toPx()), Offset(size.width - inset, 1.dp.toPx()), 1.dp.toPx()
+                          )
                       }
                   }
               }
