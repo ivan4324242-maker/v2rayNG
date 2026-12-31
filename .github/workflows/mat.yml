@@ -133,6 +133,11 @@ jobs:
                   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                       MatRow(server?.remarks ?: "Нет серверов", "Сменить сервер") { pick = true }
                       MatRow("Подписка до", date, null)
+                      Button(
+                          onClick = { onAction(MainAction.ImportQRcode) },
+                          modifier = Modifier.fillMaxWidth().height(52.dp),
+                          colors = ButtonDefaults.buttonColors(containerColor = Card, contentColor = Accent)
+                      ) { Text("Добавить подписку по QR") }
                   }
               }
 
