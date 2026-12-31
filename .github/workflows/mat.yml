@@ -1,0 +1,64 @@
+name: Build mat
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NDK_VERSION: '30.0.16248370'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: '0'
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools'
+
+      - name: Install NDK
+        run: |
+          echo y | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Build hevtun
+        run: |
+          bash compile-hevtun.sh
+          cp -r libs V2rayNG/app
+
+      - name: Download Xray core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(git -C AndroidLibXrayLite describe --tags --exact-match)
+          gh release download "$TAG" -R 2dust/AndroidLibXrayLite -p libv2ray.aar -D V2rayNG/app/libs
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Rename app to mat
+        run: |
+          cd V2rayNG/app
+          sed -i 's/applicationId = "com.v2ray.ang"/applicationId = "com.v2ray.ang.mat"/' build.gradle.kts
+          sed -i 's/"v2rayNG_/"mat_/' build.gradle.kts
+          sed -i 's/android:targetPackage="com.v2ray.ang"/android:targetPackage="com.v2ray.ang.mat"/' src/main/res/xml/shortcuts.xml
+          sed -i 's/\(name="app_name"[^>]*>\)v2rayNG</\1mat</' src/main/res/values*/strings.xml
+
+      - name: Build APK
+        run: |
+          cd V2rayNG
+          chmod +x gradlew
+          ./gradlew assemblePlaystoreDebug -PNDK_VERSION="$NDK_VERSION" -PABI_FILTERS=arm64-v8a
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mat-apk
+          path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
