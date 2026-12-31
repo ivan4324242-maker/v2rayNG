@@ -246,6 +246,41 @@ jobs:
           grep -qF "$OLD" $DIR/MainActivity.kt
           sed -i "s/^$OLD\$/$NEW/" $DIR/MainActivity.kt
 
+      - name: Fix old VLESS format
+        run: |
+          DIR=V2rayNG/app/src/main/java/com/v2ray/ang
+          cat > $DIR/core/MatFix.kt <<'KOTLIN'
+          package com.v2ray.ang.core
+
+          import com.google.gson.JsonParser
+
+          // Converts VLESS "settings.vnext" from subscriptions to the flat format of new Xray
+          object MatFix {
+              fun flatten(config: String): String = runCatching {
+                  val root = JsonParser.parseString(config).asJsonObject
+                  root.getAsJsonArray("outbounds")?.forEach { element ->
+                      val outbound = element.asJsonObject
+                      if (outbound.get("protocol")?.asString != "vless") return@forEach
+                      val settings = outbound.getAsJsonObject("settings") ?: return@forEach
+                      val server = settings.getAsJsonArray("vnext")?.takeIf { it.size() == 1 }
+                          ?.get(0)?.asJsonObject ?: return@forEach
+                      val user = server.getAsJsonArray("users")?.takeIf { it.size() > 0 }
+                          ?.get(0)?.asJsonObject ?: return@forEach
+                      val flat = user.deepCopy()
+                      flat.add("address", server.get("address"))
+                      flat.add("port", server.get("port"))
+                      settings.entrySet().filter { it.key != "vnext" }.forEach { flat.add(it.key, it.value) }
+                      outbound.add("settings", flat)
+                  }
+                  root.toString()
+              }.getOrDefault(config)
+          }
+          KOTLIN
+          sed -i 's/coreController.startLoop(result.content, tunFd)/coreController.startLoop(MatFix.flatten(result.content), tunFd)/' $DIR/core/CoreServiceManager.kt
+          sed -i 's/CoreNativeManager.measureOutboundDelay(configResult.content,/CoreNativeManager.measureOutboundDelay(com.v2ray.ang.core.MatFix.flatten(configResult.content),/' $DIR/service/RealPingWorkerService.kt
+          grep -q 'MatFix.flatten' $DIR/core/CoreServiceManager.kt
+          grep -q 'MatFix.flatten' $DIR/service/RealPingWorkerService.kt
+
       - name: Build APK
         run: |
           cd V2rayNG
