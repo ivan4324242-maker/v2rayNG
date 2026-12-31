@@ -83,6 +83,11 @@ jobs:
           import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.ui.res.painterResource
+          import com.v2ray.ang.R
+          import kotlinx.coroutines.delay
 
           private val Bg = Color(0xFF0F1417)
           private val Card = Color(0xFF1B2328)
@@ -104,75 +109,70 @@ jobs:
           @Composable
           private fun MatHome(vm: MainViewModel, onAction: (MainAction) -> Unit, openSettings: () -> Unit) {
               val state by vm.uiState.collectAsStateWithLifecycle()
-              var pick by remember { mutableStateOf(false) }
-              val server = state.selectedGuid?.let { MmkvManager.decodeServerConfig(it) }
-              val expire = server?.let { MmkvManager.decodeSubscription(it.subscriptionId)?.usageInfo?.expire } ?: 0L
+              var tick by remember { mutableIntStateOf(0) }
+              LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
+
+              val servers = remember(tick, state) {
+                  MmkvManager.decodeAllServerList().mapNotNull { guid ->
+                      MmkvManager.decodeServerConfig(guid)?.let {
+                          Triple(guid, it, MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L)
+                      }
+                  }
+              }
+              val selected = servers.firstOrNull { it.first == state.selectedGuid }?.second
+              val expire = selected?.let { MmkvManager.decodeSubscription(it.subscriptionId)?.usageInfo?.expire } ?: 0L
               val date = if (expire > 0) SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(expire * 1000)) else "—"
 
-              Column(
-                  Modifier.fillMaxSize().background(Bg).safeDrawingPadding().padding(24.dp),
-                  verticalArrangement = Arrangement.SpaceBetween
-              ) {
-                  Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                      Text("mat", color = Fg, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-                      OutlinedButton(onClick = openSettings) { Text("Настройки", color = Fg) }
+              Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                      Text("mat", Modifier.weight(1f), color = Fg, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                      MatIcon(R.drawable.ic_scan_24dp, "Добавить по QR") { onAction(MainAction.ImportQRcode) }
+                      MatIcon(R.drawable.ic_flash_on_24dp, "Проверить пинг") { onAction(MainAction.TestAllServers) }
+                      MatIcon(R.drawable.ic_settings_24dp, "Настройки", openSettings)
                   }
-                  Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                  Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                       Box(
-                          Modifier.size(208.dp).clip(CircleShape).background(Accent)
-                              .border(12.dp, Color(0xFF1D3A32), CircleShape)
+                          Modifier.size(160.dp).clip(CircleShape).background(Accent)
+                              .border(10.dp, Color(0xFF1D3A32), CircleShape)
                               .clickable { onAction(MainAction.ToggleService) },
                           contentAlignment = Alignment.Center
                       ) {
                           Text(if (state.isRunning) "Отключить" else "Подключить",
-                              color = Color(0xFF06231A), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                              color = Color(0xFF06231A), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
                       }
-                      Spacer(Modifier.height(24.dp))
+                      Spacer(Modifier.height(12.dp))
                       Text(if (state.isRunning) "Подключено" else "Не подключено", color = Muted)
+                      Text("Подписка до: $date", color = Muted, fontSize = 13.sp)
                   }
-                  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                      MatRow(server?.remarks ?: "Нет серверов", "Сменить сервер") { pick = true }
-                      MatRow("Подписка до", date, null)
-                      Button(
-                          onClick = { onAction(MainAction.ImportQRcode) },
-                          modifier = Modifier.fillMaxWidth().height(52.dp),
-                          colors = ButtonDefaults.buttonColors(containerColor = Card, contentColor = Accent)
-                      ) { Text("Добавить подписку по QR") }
-                  }
-              }
-
-              if (pick) {
-                  AlertDialog(
-                      onDismissRequest = { pick = false },
-                      confirmButton = { TextButton(onClick = { pick = false }) { Text("Закрыть") } },
-                      title = { Text("Серверы") },
-                      text = {
-                          Column(Modifier.verticalScroll(rememberScrollState())) {
-                              val list = MmkvManager.decodeAllServerList()
-                              if (list.isEmpty()) Text("Добавьте подписку в настройках")
-                              list.forEach { guid ->
-                                  val name = MmkvManager.decodeServerConfig(guid)?.remarks ?: return@forEach
-                                  Text(name, Modifier.fillMaxWidth().clickable {
-                                      onAction(MainAction.SelectServer(guid))
-                                      pick = false
-                                  }.padding(vertical = 14.dp))
+                  if (servers.isEmpty()) Text("Добавьте подписку по QR или в настройках", color = Muted)
+                  LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                      items(servers, key = { it.first }) { (guid, profile, ping) ->
+                          val shape = RoundedCornerShape(16.dp)
+                          Row(
+                              Modifier.fillMaxWidth().clip(shape).background(Card)
+                                  .border(1.dp, if (guid == state.selectedGuid) Accent else Card, shape)
+                                  .clickable { onAction(MainAction.SelectServer(guid)) }
+                                  .padding(16.dp),
+                              verticalAlignment = Alignment.CenterVertically
+                          ) {
+                              Column(Modifier.weight(1f)) {
+                                  Text(profile.remarks, color = Fg, fontWeight = FontWeight.Bold)
+                                  Text(profile.configType.name, color = Muted, fontSize = 12.sp)
                               }
+                              Text(
+                                  when { ping > 0 -> "$ping мс"; ping < 0 -> "нет ответа"; else -> "—" },
+                                  color = when { ping < 0 -> Color(0xFFFF8A80); ping in 1..300 -> Accent; ping > 300 -> Color(0xFFFFD166); else -> Muted },
+                                  fontSize = 14.sp
+                              )
                           }
                       }
-                  )
+                  }
               }
           }
 
           @Composable
-          private fun MatRow(left: String, right: String, onClick: (() -> Unit)?) {
-              val base = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card)
-              Row(
-                  (if (onClick != null) base.clickable(onClick = onClick) else base).padding(20.dp, 18.dp),
-                  Arrangement.SpaceBetween
-              ) {
-                  Text(left, color = Fg, modifier = Modifier.weight(1f))
-                  Text(right, color = Muted)
-              }
+          private fun MatIcon(icon: Int, label: String, onClick: () -> Unit) {
+              IconButton(onClick = onClick) { Icon(painterResource(icon), label, tint = Fg) }
           }
           KOTLIN
           OLD='        MainScreen(mainViewModel, onAction, onNavigate)'
