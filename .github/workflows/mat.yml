@@ -87,6 +87,8 @@ jobs:
           import androidx.compose.foundation.lazy.items
           import androidx.compose.ui.res.painterResource
           import com.v2ray.ang.R
+          import com.v2ray.ang.dto.entities.ProfileItem
+          import com.v2ray.ang.ui.mobile.main.component.MainDestination
           import kotlinx.coroutines.delay
 
           private val Bg = Color(0xFF0F1417)
@@ -96,77 +98,141 @@ jobs:
           private val Accent = Color(0xFF4FE0A8)
 
           @Composable
-          fun MatRoot(vm: MainViewModel, onAction: (MainAction) -> Unit, settings: @Composable () -> Unit) {
-              var showSettings by rememberSaveable { mutableStateOf(false) }
-              if (showSettings) {
-                  settings()
-                  BackHandler { showSettings = false }
-              } else {
-                  MatHome(vm, onAction) { showSettings = true }
+          fun MatRoot(vm: MainViewModel, onAction: (MainAction) -> Unit, onNavigate: (MainDestination) -> Unit, advanced: @Composable () -> Unit) {
+              var showAdvanced by rememberSaveable { mutableStateOf(false) }
+              if (showAdvanced) {
+                  advanced()
+                  BackHandler { showAdvanced = false }
+                  return
+              }
+              var tab by rememberSaveable { mutableIntStateOf(0) }
+              val state by vm.uiState.collectAsStateWithLifecycle()
+              var tick by remember { mutableIntStateOf(0) }
+              LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
+              val servers = remember(tick, state) {
+                  MmkvManager.decodeAllServerList().mapNotNull { guid ->
+                      MmkvManager.decodeServerConfig(guid)?.let {
+                          Server(guid, it, MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L)
+                      }
+                  }
+              }
+              val selected = servers.firstOrNull { it.guid == state.selectedGuid }
+
+              Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
+                  Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                      when (tab) {
+                          0 -> Column(Modifier.fillMaxSize(), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
+                              Text("mat", color = Fg, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                  Box(
+                                      Modifier.size(196.dp).clip(CircleShape).background(Accent)
+                                          .border(12.dp, Color(0xFF1D3A32), CircleShape)
+                                          .clickable { onAction(MainAction.ToggleService) },
+                                      contentAlignment = Alignment.Center
+                                  ) {
+                                      Text(if (state.isRunning) "Отключить" else "Подключить",
+                                          color = Color(0xFF06231A), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                                  }
+                                  Spacer(Modifier.height(20.dp))
+                                  Text(if (state.isRunning) "Подключено" else "Не подключено", color = Muted)
+                              }
+                              val expire = selected?.let { MmkvManager.decodeSubscription(it.profile.subscriptionId)?.usageInfo?.expire } ?: 0L
+                              val date = if (expire > 0) SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(expire * 1000)) else "—"
+                              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                  if (selected == null) MatItem(R.drawable.ic_add_24dp, "Выбрать сервер") { tab = 1 }
+                                  else ServerCard(selected, false) { tab = 1 }
+                                  Text("Подписка до: $date", color = Muted, fontSize = 13.sp)
+                              }
+                          }
+                          1 -> Column(Modifier.fillMaxSize()) {
+                              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                  Text("Серверы", Modifier.weight(1f), color = Fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                                  MatIcon(R.drawable.ic_flash_on_24dp, "Проверить пинг") { onAction(MainAction.TestAllServers) }
+                                  MatIcon(R.drawable.ic_refresh_24dp, "Обновить подписки") { onAction(MainAction.UpdateSubscriptions) }
+                                  MatIcon(R.drawable.ic_scan_24dp, "Добавить по QR") { onAction(MainAction.ImportQRcode) }
+                              }
+                              if (servers.isEmpty()) Text("Добавьте подписку по QR или в настройках", color = Muted)
+                              LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                  servers.groupBy { it.profile.subscriptionId }.forEach { (subId, list) ->
+                                      item(key = "group-$subId") {
+                                          val name = MmkvManager.decodeSubscription(subId)?.remarks ?: "Без подписки"
+                                          Text(name, Modifier.padding(top = 8.dp), color = Muted, fontSize = 13.sp)
+                                      }
+                                      items(list, key = { it.guid }) { server ->
+                                          ServerCard(server, server.guid == state.selectedGuid) {
+                                              onAction(MainAction.SelectServer(server.guid))
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                          else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
+                              Text("Настройки", color = Fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                              MatItem(R.drawable.ic_scan_24dp, "Добавить подписку по QR") { onAction(MainAction.ImportQRcode) }
+                              MatItem(R.drawable.ic_add_24dp, "Мои подписки") { onNavigate(MainDestination.Subscriptions) }
+                              MatItem(R.drawable.ic_per_apps_24dp, "VPN для приложений") { onNavigate(MainDestination.PerAppProxy) }
+                              MatItem(R.drawable.ic_routing_24dp, "Маршрутизация") { onNavigate(MainDestination.Routing) }
+                              MatItem(R.drawable.ic_settings_24dp, "Параметры подключения") { onNavigate(MainDestination.Settings) }
+                              MatItem(R.drawable.ic_logcat_24dp, "Журнал ошибок") { onNavigate(MainDestination.Logcat) }
+                              MatItem(R.drawable.ic_more_vert_24dp, "Расширенный режим") { showAdvanced = true }
+                          }
+                      }
+                  }
+                  NavigationBar(containerColor = Card) {
+                      listOf(
+                          "Главная" to R.drawable.ic_play_24dp,
+                          "Серверы" to R.drawable.ic_routing_24dp,
+                          "Настройки" to R.drawable.ic_settings_24dp
+                      ).forEachIndexed { i, (label, icon) ->
+                          NavigationBarItem(
+                              selected = tab == i,
+                              onClick = { tab = i },
+                              icon = { Icon(painterResource(icon), null) },
+                              label = { Text(label) },
+                              colors = NavigationBarItemDefaults.colors(
+                                  selectedIconColor = Color(0xFF06231A), indicatorColor = Accent,
+                                  selectedTextColor = Fg, unselectedIconColor = Muted, unselectedTextColor = Muted
+                              )
+                          )
+                      }
+                  }
+              }
+          }
+
+          private data class Server(val guid: String, val profile: ProfileItem, val ping: Long)
+
+          @Composable
+          private fun ServerCard(server: Server, selected: Boolean, onClick: () -> Unit) {
+              val shape = RoundedCornerShape(16.dp)
+              Row(
+                  Modifier.fillMaxWidth().clip(shape).background(Card)
+                      .border(1.dp, if (selected) Accent else Card, shape)
+                      .clickable(onClick = onClick).padding(16.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Column(Modifier.weight(1f)) {
+                      Text(server.profile.remarks, color = Fg, fontWeight = FontWeight.Bold)
+                      Text(server.profile.configType.name, color = Muted, fontSize = 12.sp)
+                  }
+                  val ping = server.ping
+                  Text(
+                      when { ping > 0 -> "$ping мс"; ping < 0 -> "нет ответа"; else -> "—" },
+                      color = when { ping < 0 -> Color(0xFFFF8A80); ping in 1..300 -> Accent; ping > 300 -> Color(0xFFFFD166); else -> Muted },
+                      fontSize = 14.sp
+                  )
               }
           }
 
           @Composable
-          private fun MatHome(vm: MainViewModel, onAction: (MainAction) -> Unit, openSettings: () -> Unit) {
-              val state by vm.uiState.collectAsStateWithLifecycle()
-              var tick by remember { mutableIntStateOf(0) }
-              LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
-
-              val servers = remember(tick, state) {
-                  MmkvManager.decodeAllServerList().mapNotNull { guid ->
-                      MmkvManager.decodeServerConfig(guid)?.let {
-                          Triple(guid, it, MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L)
-                      }
-                  }
-              }
-              val selected = servers.firstOrNull { it.first == state.selectedGuid }?.second
-              val expire = selected?.let { MmkvManager.decodeSubscription(it.subscriptionId)?.usageInfo?.expire } ?: 0L
-              val date = if (expire > 0) SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(expire * 1000)) else "—"
-
-              Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                      Text("mat", Modifier.weight(1f), color = Fg, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
-                      MatIcon(R.drawable.ic_scan_24dp, "Добавить по QR") { onAction(MainAction.ImportQRcode) }
-                      MatIcon(R.drawable.ic_flash_on_24dp, "Проверить пинг") { onAction(MainAction.TestAllServers) }
-                      MatIcon(R.drawable.ic_settings_24dp, "Настройки", openSettings)
-                  }
-                  Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                      Box(
-                          Modifier.size(160.dp).clip(CircleShape).background(Accent)
-                              .border(10.dp, Color(0xFF1D3A32), CircleShape)
-                              .clickable { onAction(MainAction.ToggleService) },
-                          contentAlignment = Alignment.Center
-                      ) {
-                          Text(if (state.isRunning) "Отключить" else "Подключить",
-                              color = Color(0xFF06231A), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                      }
-                      Spacer(Modifier.height(12.dp))
-                      Text(if (state.isRunning) "Подключено" else "Не подключено", color = Muted)
-                      Text("Подписка до: $date", color = Muted, fontSize = 13.sp)
-                  }
-                  if (servers.isEmpty()) Text("Добавьте подписку по QR или в настройках", color = Muted)
-                  LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                      items(servers, key = { it.first }) { (guid, profile, ping) ->
-                          val shape = RoundedCornerShape(16.dp)
-                          Row(
-                              Modifier.fillMaxWidth().clip(shape).background(Card)
-                                  .border(1.dp, if (guid == state.selectedGuid) Accent else Card, shape)
-                                  .clickable { onAction(MainAction.SelectServer(guid)) }
-                                  .padding(16.dp),
-                              verticalAlignment = Alignment.CenterVertically
-                          ) {
-                              Column(Modifier.weight(1f)) {
-                                  Text(profile.remarks, color = Fg, fontWeight = FontWeight.Bold)
-                                  Text(profile.configType.name, color = Muted, fontSize = 12.sp)
-                              }
-                              Text(
-                                  when { ping > 0 -> "$ping мс"; ping < 0 -> "нет ответа"; else -> "—" },
-                                  color = when { ping < 0 -> Color(0xFFFF8A80); ping in 1..300 -> Accent; ping > 300 -> Color(0xFFFFD166); else -> Muted },
-                                  fontSize = 14.sp
-                              )
-                          }
-                      }
-                  }
+          private fun MatItem(icon: Int, label: String, onClick: () -> Unit) {
+              Row(
+                  Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card)
+                      .clickable(onClick = onClick).padding(18.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Icon(painterResource(icon), null, tint = Accent)
+                  Spacer(Modifier.width(16.dp))
+                  Text(label, color = Fg)
               }
           }
 
@@ -176,7 +242,7 @@ jobs:
           }
           KOTLIN
           OLD='        MainScreen(mainViewModel, onAction, onNavigate)'
-          NEW='        MatRoot(mainViewModel, onAction) { MainScreen(mainViewModel, onAction, onNavigate) }'
+          NEW='        MatRoot(mainViewModel, onAction, onNavigate) { MainScreen(mainViewModel, onAction, onNavigate) }'
           grep -qF "$OLD" $DIR/MainActivity.kt
           sed -i "s/^$OLD\$/$NEW/" $DIR/MainActivity.kt
 
