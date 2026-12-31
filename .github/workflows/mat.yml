@@ -83,6 +83,29 @@ jobs:
           import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
+          import android.widget.Toast
+          import com.v2ray.ang.handler.AngConfigManager
+          import kotlinx.coroutines.CancellationException
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import android.content.Context
+          import androidx.compose.ui.platform.LocalContext
+          import com.v2ray.ang.AppConfig
+          import com.v2ray.ang.dto.TestServiceMessage
+          import com.v2ray.ang.helper.MessageHelper
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.ui.semantics.Role
+          import androidx.compose.animation.animateColorAsState
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.ui.draw.scale
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.StrokeCap
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.semantics.contentDescription
+          import androidx.compose.ui.semantics.semantics
           import androidx.compose.foundation.lazy.LazyColumn
           import androidx.compose.foundation.lazy.items
           import androidx.compose.ui.res.painterResource
@@ -106,6 +129,30 @@ jobs:
                   return
               }
               var tab by rememberSaveable { mutableIntStateOf(0) }
+              val context = LocalContext.current.applicationContext
+              val scope = rememberCoroutineScope()
+              var updating by remember { mutableStateOf(false) }
+              // Update every subscription, not only the group selected on the old screen
+              val update: () -> Unit = {
+                  if (!updating) {
+                      updating = true
+                      Toast.makeText(context, "Обновляю подписку…", Toast.LENGTH_SHORT).show()
+                      scope.launch {
+                          val ok = try {
+                              val result = withContext(Dispatchers.IO) { AngConfigManager.updateConfigViaSubAll() }
+                              result.successCount > 0 && result.failureCount == 0
+                          } catch (e: CancellationException) {
+                              throw e
+                          } catch (e: Exception) {
+                              false
+                          } finally {
+                              updating = false
+                          }
+                          onAction(MainAction.RefreshGroups)
+                          Toast.makeText(context, if (ok) "Подписка обновлена" else "Не удалось обновить подписку", Toast.LENGTH_LONG).show()
+                      }
+                  }
+              }
               val state by vm.uiState.collectAsStateWithLifecycle()
               var tick by remember { mutableIntStateOf(0) }
               LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
@@ -118,23 +165,17 @@ jobs:
               }
               val selected = servers.firstOrNull { it.guid == state.selectedGuid }
 
-              Column(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
+              val glow by animateColorAsState(if (state.isRunning) Color(0xFF12382C) else Color(0xFF182027), tween(600), label = "glow")
+              Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(glow, Bg, Bg))).safeDrawingPadding()) {
                   Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                       when (tab) {
                           0 -> Column(Modifier.fillMaxSize(), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
                               Text("mat", color = Fg, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
                               Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                  Box(
-                                      Modifier.size(196.dp).clip(CircleShape).background(Accent)
-                                          .border(12.dp, Color(0xFF1D3A32), CircleShape)
-                                          .clickable { onAction(MainAction.ToggleService) },
-                                      contentAlignment = Alignment.Center
-                                  ) {
-                                      Text(if (state.isRunning) "Отключить" else "Подключить",
-                                          color = Color(0xFF06231A), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                                  }
+                                  PowerButton(state.isRunning) { onAction(MainAction.ToggleService) }
                                   Spacer(Modifier.height(20.dp))
-                                  Text(if (state.isRunning) "Подключено" else "Не подключено", color = Muted)
+                                  Text(if (state.isRunning) "Вы защищены" else "Не подключено", color = if (state.isRunning) Accent else Muted, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                  Text(if (state.isRunning) "Нажмите, чтобы отключить" else "Нажмите, чтобы подключить", color = Muted, fontSize = 13.sp)
                               }
                               val expire = selected?.let { MmkvManager.decodeSubscription(it.profile.subscriptionId)?.usageInfo?.expire } ?: 0L
                               val date = if (expire > 0) SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(expire * 1000)) else "—"
@@ -147,8 +188,8 @@ jobs:
                           1 -> Column(Modifier.fillMaxSize()) {
                               Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                   Text("Серверы", Modifier.weight(1f), color = Fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                                  MatIcon(R.drawable.ic_flash_on_24dp, "Проверить пинг") { onAction(MainAction.TestAllServers) }
-                                  MatIcon(R.drawable.ic_refresh_24dp, "Обновить подписки") { onAction(MainAction.UpdateSubscriptions) }
+                                  MatIcon(R.drawable.ic_flash_on_24dp, "Проверить пинг") { testPing(context, servers.map { it.guid }) }
+                                  MatIcon(R.drawable.ic_refresh_24dp, "Обновить подписки") { update() }
                                   MatIcon(R.drawable.ic_scan_24dp, "Добавить по QR") { onAction(MainAction.ImportQRcode) }
                               }
                               if (servers.isEmpty()) Text("Добавьте подписку по QR или в настройках", color = Muted)
@@ -158,7 +199,7 @@ jobs:
                                           val name = MmkvManager.decodeSubscription(subId)?.remarks ?: "Без подписки"
                                           Text(name, Modifier.padding(top = 8.dp), color = Muted, fontSize = 13.sp)
                                       }
-                                      items(list, key = { it.guid }) { server ->
+                                      items(list.sortedBy { if (it.ping > 0) it.ping else Long.MAX_VALUE }, key = { it.guid }) { server ->
                                           ServerCard(server, server.guid == state.selectedGuid) {
                                               onAction(MainAction.SelectServer(server.guid))
                                           }
@@ -169,6 +210,7 @@ jobs:
                           else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
                               Text("Настройки", color = Fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
                               MatItem(R.drawable.ic_scan_24dp, "Добавить подписку по QR") { onAction(MainAction.ImportQRcode) }
+                              MatItem(R.drawable.ic_refresh_24dp, "Обновить подписку") { update() }
                               MatItem(R.drawable.ic_add_24dp, "Мои подписки") { onNavigate(MainDestination.Subscriptions) }
                               MatItem(R.drawable.ic_per_apps_24dp, "VPN для приложений") { onNavigate(MainDestination.PerAppProxy) }
                               MatItem(R.drawable.ic_routing_24dp, "Маршрутизация") { onNavigate(MainDestination.Routing) }
@@ -178,25 +220,67 @@ jobs:
                           }
                       }
                   }
-                  NavigationBar(containerColor = Card) {
+                  val glass = RoundedCornerShape(32.dp)
+                  Row(
+                      Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(glass)
+                          .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))))
+                          .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.06f))), glass)
+                          .padding(6.dp),
+                      horizontalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
                       listOf(
                           "Главная" to R.drawable.ic_play_24dp,
                           "Серверы" to R.drawable.ic_routing_24dp,
                           "Настройки" to R.drawable.ic_settings_24dp
                       ).forEachIndexed { i, (label, icon) ->
-                          NavigationBarItem(
-                              selected = tab == i,
-                              onClick = { tab = i },
-                              icon = { Icon(painterResource(icon), null) },
-                              label = { Text(label) },
-                              colors = NavigationBarItemDefaults.colors(
-                                  selectedIconColor = Color(0xFF06231A), indicatorColor = Accent,
-                                  selectedTextColor = Fg, unselectedIconColor = Muted, unselectedTextColor = Muted
-                              )
-                          )
+                          val active = tab == i
+                          val fill by animateColorAsState(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent, tween(250), label = "tab")
+                          val tint = if (active) Accent else Muted
+                          Column(
+                              Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(fill)
+                                  .selectable(selected = active, role = Role.Tab) { tab = i }
+                                  .padding(vertical = 9.dp),
+                              horizontalAlignment = Alignment.CenterHorizontally
+                          ) {
+                              Icon(painterResource(icon), null, tint = tint)
+                              Text(label, color = tint, fontSize = 12.sp)
+                          }
                       }
                   }
               }
+          }
+
+          @Composable
+          private fun PowerButton(on: Boolean, onClick: () -> Unit) {
+              val color by animateColorAsState(if (on) Accent else Color(0xFF39464D), tween(400), label = "color")
+              val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
+                  0.92f, 1f, infiniteRepeatable(tween(1400), RepeatMode.Reverse), label = "size"
+              )
+              Box(Modifier.size(220.dp), contentAlignment = Alignment.Center) {
+                  Box(Modifier.size(220.dp).scale(if (on) pulse else 0.94f).clip(CircleShape).background(color.copy(alpha = 0.18f)))
+                  Box(
+                      Modifier.size(168.dp).clip(CircleShape).background(color)
+                          .clickable(onClickLabel = if (on) "Отключить" else "Подключить", onClick = onClick),
+                      contentAlignment = Alignment.Center
+                  ) {
+                      val ink = if (on) Color(0xFF06231A) else Fg
+                      Canvas(Modifier.size(64.dp).semantics { contentDescription = if (on) "Отключить" else "Подключить" }) {
+                          val width = 7.dp.toPx()
+                          drawArc(ink, -60f, 300f, false, style = Stroke(width, cap = StrokeCap.Round))
+                          drawLine(ink, Offset(size.width / 2, -width), Offset(size.width / 2, size.height * 0.45f), width, StrokeCap.Round)
+                      }
+                  }
+              }
+          }
+
+          // Real delay through each server, including the JSON profiles that TCP ping cannot test
+          private fun testPing(context: Context, guids: List<String>) {
+              if (guids.isEmpty()) return
+              guids.forEach { MmkvManager.encodeServerTestDelayMillis(it, 0L) }
+              MessageHelper.sendMsg2TestService(
+                  context,
+                  TestServiceMessage(key = AppConfig.MSG_MEASURE_CONFIG_START, serverGuids = guids, onlyTcp = false)
+              )
           }
 
           private data class Server(val guid: String, val profile: ProfileItem, val ping: Long)
@@ -280,6 +364,22 @@ jobs:
           sed -i 's/CoreNativeManager.measureOutboundDelay(configResult.content,/CoreNativeManager.measureOutboundDelay(com.v2ray.ang.core.MatFix.flatten(configResult.content),/' $DIR/service/RealPingWorkerService.kt
           grep -q 'MatFix.flatten' $DIR/core/CoreServiceManager.kt
           grep -q 'MatFix.flatten' $DIR/service/RealPingWorkerService.kt
+
+      - name: Mat icon
+        run: |
+          cd V2rayNG/app/src/main
+          cat > res/drawable/mat_icon.xml <<'XML'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#0F1417" android:pathData="M54,4a50,50 0,1 1,-0.1 0z"/>
+              <path android:strokeColor="#4FE0A8" android:strokeWidth="10"
+                  android:strokeLineCap="round" android:strokeLineJoin="round"
+                  android:pathData="M31,72 L31,38 L54,62 L77,38 L77,72"/>
+          </vector>
+          XML
+          sed -i '/<application/,/>/{s#android:icon="[^"]*"#android:icon="@drawable/mat_icon"#; s#android:roundIcon="[^"]*"#android:roundIcon="@drawable/mat_icon"#}' AndroidManifest.xml
+          grep -q '@drawable/mat_icon' AndroidManifest.xml
 
       - name: Build APK
         run: |
