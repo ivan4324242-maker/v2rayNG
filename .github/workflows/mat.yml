@@ -866,6 +866,29 @@ jobs:
           sed -i 's/^        service.stopForeground(Service.STOP_FOREGROUND_REMOVE)$/&\n        MmkvManager.encodeSettings("mat_connected_at", "0")/' $F
           test "$(grep -c 'mat_connected_at' $F)" = 2
 
+      - name: Set version and changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          COUNT=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1000 --json tagName -q length)
+          VERSION="1.$((COUNT + 1))"
+          echo "MAT_VERSION=$VERSION" >> "$GITHUB_ENV"
+          sed -i "s/versionName = \".*\"/versionName = \"$VERSION\"/; s/versionCode = [0-9]*$/versionCode = $((1000 + GITHUB_RUN_NUMBER))/" V2rayNG/app/build.gradle.kts
+          grep -q "versionName = \"$VERSION\"" V2rayNG/app/build.gradle.kts
+          PREV=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName // ""')
+          CHANGES=""
+          if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then
+            # Commit messages typed by the owner; GitHub's default ones say nothing
+            CHANGES=$(git log "$PREV..HEAD" --format='- %s' -- .github | grep -vE '^- (Add files via upload|(Create|Update|Delete) [^ ]+$)' || true)
+          fi
+          {
+            echo "## Что нового в $VERSION"
+            echo "${CHANGES:-- Мелкие исправления и улучшения}"
+            echo
+            echo "Телефон: arm64-v8a. Часть телевизоров: armeabi-v7a."
+            echo "Основано на v2rayNG (GPL-3.0), изменения в .github/workflows/mat.yml."
+          } > "$RUNNER_TEMP/notes.md"
+
       - name: Build APK
         run: |
           cd V2rayNG
@@ -878,5 +901,5 @@ jobs:
         run: |
           gh release create "mat-${{ github.run_number }}" V2rayNG/app/build/outputs/apk/playstore/debug/*.apk \
             -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "mat ${{ github.run_number }}" \
-            --notes "Phone: arm64-v8a. TV: try armeabi-v7a if arm64 does not install. Based on v2rayNG (GPL-3.0); the changes are in .github/workflows/mat.yml."
+            --title "mat $MAT_VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md"
