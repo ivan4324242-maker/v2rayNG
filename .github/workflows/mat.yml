@@ -2,6 +2,9 @@ name: Build mat
 
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
+    paths: [.github/workflows/mat.yml]
 
 permissions:
   contents: write
