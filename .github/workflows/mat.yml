@@ -83,6 +83,7 @@ jobs:
           import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
+          import android.os.SystemClock
           import android.content.res.Configuration
           import androidx.compose.foundation.Image
           import androidx.compose.ui.composed
@@ -206,6 +207,11 @@ jobs:
                             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("mat", Modifier.fillMaxWidth(), color = Accent, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
                                 PowerButton(state.isRunning) { onAction(MainAction.ToggleService) }
+                                val started = tick.let { MmkvManager.decodeSettingsString("mat_connected_at")?.toLongOrNull() ?: 0L }
+                                val seconds = if (state.isRunning && started > 0) ((SystemClock.elapsedRealtime() - started) / 1000).coerceAtLeast(0) else 0L
+                                val clock = if (seconds >= 3600) String.format(Locale.US, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+                                else String.format(Locale.US, "%02d:%02d", seconds / 60, seconds % 60)
+                                Text(clock, color = if (state.isRunning) Fg else Muted, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                                 Text(if (state.isRunning) "Вы защищены" else "Нажмите для подключения",
                                     color = if (state.isRunning) Accent else Muted, fontSize = 18.sp)
                             }
@@ -851,6 +857,13 @@ jobs:
           grep -q 'setRequestPromotedOngoing' $F
           sed -i 's#^\( *\)<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />#&\n\1<uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />#' $M/AndroidManifest.xml
           grep -q 'POST_PROMOTED_NOTIFICATIONS' $M/AndroidManifest.xml
+
+      - name: Mat connection timer
+        run: |
+          F=V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt
+          sed -i 's/^        lastQueryTime = System.currentTimeMillis()$/&\n        MmkvManager.encodeSettings("mat_connected_at", android.os.SystemClock.elapsedRealtime().toString())/' $F
+          sed -i 's/^        service.stopForeground(Service.STOP_FOREGROUND_REMOVE)$/&\n        MmkvManager.encodeSettings("mat_connected_at", "0")/' $F
+          test "$(grep -c 'mat_connected_at' $F)" = 2
 
       - name: Build APK
         run: |
