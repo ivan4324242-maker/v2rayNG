@@ -165,10 +165,6 @@ jobs:
               }
               var tab by rememberSaveable { mutableIntStateOf(0) }
               var adding by remember { mutableStateOf(false) }
-              var hours by remember { mutableStateOf(MmkvManager.decodeSettingsString("mat_hours") ?: "1") }
-              val subscriptions = remember(tick, state) { MmkvManager.decodeSubscriptions().joinToString { it.guid } }
-              LaunchedEffect(hours, subscriptions) { applyAutoUpdate(context, hours.toLong()) }
-              UpdateDialog()
               var collapsed by remember { mutableStateOf(MmkvManager.decodeSettingsString("mat_collapsed") == "1") }
               val tv = isTv()
               var receiving by remember { mutableStateOf(false) }
@@ -212,6 +208,10 @@ jobs:
                   }
               }
               val selected = servers.firstOrNull { it.guid == state.selectedGuid }
+              var hours by remember { mutableStateOf(MmkvManager.decodeSettingsString("mat_hours") ?: "1") }
+              val subscriptions = remember(tick, state) { MmkvManager.decodeSubscriptions().joinToString { it.guid } }
+              LaunchedEffect(hours, subscriptions) { applyAutoUpdate(context, hours.toLong()) }
+              UpdateDialog()
 
               val glow by animateColorAsState(if (state.isRunning) pick(0xFFCBEFDF, 0xFF12382C) else pick(0xFFE3EAE8, 0xFF182027), tween(600), label = "glow")
               Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(glow, Bg, Bg))).safeDrawingPadding()) {
