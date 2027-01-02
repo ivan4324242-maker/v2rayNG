@@ -346,4 +346,131 @@ jobs:
               val shape = RoundedCornerShape(24.dp)
               val uri = LocalUriHandler.current
               Column(
-                  Modifier.fillMaxWidth().c
+                  Modifier.fillMaxWidth().clip(shape).background(Card).border(1.dp, Color.White.copy(alpha = 0.08f), shape).padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(10.dp)
+              ) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      Text(info?.title ?: sub.remarks, Modifier.weight(1f), color = Fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                      MatIcon(R.drawable.ic_refresh_24dp, "Обновить подписку", onUpdate)
+                      MatIcon(R.drawable.ic_flash_on_24dp, "Проверить пинг", onPing)
+                      MatIcon(R.drawable.ic_more_vert_24dp, "Ещё", onMore)
+                  }
+                  val expire = info?.expire ?: 0L
+                  val days = (expire - System.currentTimeMillis() / 1000) / 86400
+                  val used = (info?.upload ?: 0L) + (info?.download ?: 0L)
+                  val total = info?.total ?: 0L
+                  Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                      Text(when { expire <= 0 -> "Срок не указан"; expire * 1000 < System.currentTimeMillis() -> "Подписка истекла"; else -> "Осталось $days дн." },
+                          color = Muted, fontSize = 13.sp)
+                      if (info != null) Text(size(used) + " / " + if (total > 0) size(total) else "∞", color = Muted, fontSize = 13.sp)
+                  }
+                  if (total > 0) {
+                      Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Bg)) {
+                          Box(Modifier.fillMaxWidth((used.toFloat() / total).coerceIn(0f, 1f)).fillMaxHeight().background(Accent))
+                      }
+                  }
+                  val links = listOf("Поддержка" to info?.supportUrl, "Сайт" to info?.webPageUrl).filter { !it.second.isNullOrBlank() }
+                  if (links.isNotEmpty()) {
+                      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                          links.forEach { (label, url) ->
+                              OutlinedButton(onClick = { runCatching { uri.openUri(url!!) } }) { Text(label, color = Accent) }
+                          }
+                      }
+                  }
+                  val updated = if (sub.lastUpdated > 0) SimpleDateFormat("dd.MM.yy HH:mm", Locale.getDefault()).format(Date(sub.lastUpdated)) else "—"
+                  Text("Обновлено: $updated · серверов: $count", color = Muted, fontSize = 12.sp)
+              }
+          }
+
+          private fun size(bytes: Long): String {
+              var value = bytes.toDouble()
+              var unit = 0
+              val units = listOf("Б", "КБ", "МБ", "ГБ", "ТБ")
+              while (value >= 1024 && unit < units.lastIndex) { value /= 1024; unit++ }
+              return String.format(Locale.getDefault(), if (unit == 0) "%.0f %s" else "%.1f %s", value, units[unit])
+          }
+
+          @Composable
+          private fun MatItem(icon: Int, label: String, onClick: () -> Unit) {
+              Row(
+                  Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card)
+                      .clickable(onClick = onClick).padding(18.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Icon(painterResource(icon), null, tint = Accent)
+                  Spacer(Modifier.width(16.dp))
+                  Text(label, color = Fg)
+              }
+          }
+
+          @Composable
+          private fun MatIcon(icon: Int, label: String, onClick: () -> Unit) {
+              IconButton(onClick = onClick) { Icon(painterResource(icon), label, tint = Fg) }
+          }
+          KOTLIN
+          OLD='        MainScreen(mainViewModel, onAction, onNavigate)'
+          NEW='        MatRoot(mainViewModel, onAction, onNavigate) { MainScreen(mainViewModel, onAction, onNavigate) }'
+          grep -qF "$OLD" $DIR/MainActivity.kt
+          sed -i "s/^$OLD\$/$NEW/" $DIR/MainActivity.kt
+
+      - name: Fix old VLESS format
+        run: |
+          DIR=V2rayNG/app/src/main/java/com/v2ray/ang
+          cat > $DIR/core/MatFix.kt <<'KOTLIN'
+          package com.v2ray.ang.core
+
+          import com.google.gson.JsonParser
+
+          // Converts VLESS "settings.vnext" from subscriptions to the flat format of new Xray
+          object MatFix {
+              fun flatten(config: String): String = runCatching {
+                  val root = JsonParser.parseString(config).asJsonObject
+                  root.getAsJsonArray("outbounds")?.forEach { element ->
+                      val outbound = element.asJsonObject
+                      if (outbound.get("protocol")?.asString != "vless") return@forEach
+                      val settings = outbound.getAsJsonObject("settings") ?: return@forEach
+                      val server = settings.getAsJsonArray("vnext")?.takeIf { it.size() == 1 }
+                          ?.get(0)?.asJsonObject ?: return@forEach
+                      val user = server.getAsJsonArray("users")?.takeIf { it.size() > 0 }
+                          ?.get(0)?.asJsonObject ?: return@forEach
+                      val flat = user.deepCopy()
+                      flat.add("address", server.get("address"))
+                      flat.add("port", server.get("port"))
+                      settings.entrySet().filter { it.key != "vnext" }.forEach { flat.add(it.key, it.value) }
+                      outbound.add("settings", flat)
+                  }
+                  root.toString()
+              }.getOrDefault(config)
+          }
+          KOTLIN
+          sed -i 's/coreController.startLoop(result.content, tunFd)/coreController.startLoop(MatFix.flatten(result.content), tunFd)/' $DIR/core/CoreServiceManager.kt
+          sed -i 's/CoreNativeManager.measureOutboundDelay(configResult.content,/CoreNativeManager.measureOutboundDelay(com.v2ray.ang.core.MatFix.flatten(configResult.content),/' $DIR/service/RealPingWorkerService.kt
+          grep -q 'MatFix.flatten' $DIR/core/CoreServiceManager.kt
+          grep -q 'MatFix.flatten' $DIR/service/RealPingWorkerService.kt
+
+      - name: Mat icon
+        run: |
+          cd V2rayNG/app/src/main
+          cat > res/drawable/mat_icon.xml <<'XML'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#0F1417" android:pathData="M54,4a50,50 0,1 1,-0.1 0z"/>
+              <path android:strokeColor="#4FE0A8" android:strokeWidth="10"
+                  android:strokeLineCap="round" android:strokeLineJoin="round"
+                  android:pathData="M31,72 L31,38 L54,62 L77,38 L77,72"/>
+          </vector>
+          XML
+          sed -i '/<application/,/>/{s#android:icon="[^"]*"#android:icon="@drawable/mat_icon"#; s#android:roundIcon="[^"]*"#android:roundIcon="@drawable/mat_icon"#}' AndroidManifest.xml
+          grep -q '@drawable/mat_icon' AndroidManifest.xml
+
+      - name: Build APK
+        run: |
+          cd V2rayNG
+          chmod +x gradlew
+          ./gradlew assemblePlaystoreDebug -PNDK_VERSION="$NDK_VERSION" -PABI_FILTERS=arm64-v8a
+
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
