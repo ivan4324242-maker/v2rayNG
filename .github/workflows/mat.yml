@@ -843,6 +843,15 @@ jobs:
           sed -i 's/^import com.v2ray.ang.ui.mobile.main.MainActivity$/&\nimport com.v2ray.ang.ui.mobile.main.MatTvScreen/' $F
           grep -q 'MatTvScreen(mainViewModel' $F
 
+      - name: Mat Live Update
+        run: |
+          M=V2rayNG/app/src/main
+          F=$M/java/com/v2ray/ang/handler/NotificationManager.kt
+          sed -i 's/^            \.setOngoing(true)$/&\n            .setRequestPromotedOngoing(true)\n            .setShortCriticalText("VPN")\n            .setContentText("Подключено")/' $F
+          grep -q 'setRequestPromotedOngoing' $F
+          sed -i 's#^\( *\)<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />#&\n\1<uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />#' $M/AndroidManifest.xml
+          grep -q 'POST_PROMOTED_NOTIFICATIONS' $M/AndroidManifest.xml
+
       - name: Build APK
         run: |
           cd V2rayNG
