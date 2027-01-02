@@ -83,6 +83,7 @@ jobs:
           import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
+          import android.content.Intent
           import androidx.compose.ui.platform.LocalUriHandler
           import com.google.gson.JsonParser
           import com.v2ray.ang.dto.entities.SubscriptionItem
@@ -133,6 +134,8 @@ jobs:
                   return
               }
               var tab by rememberSaveable { mutableIntStateOf(0) }
+              var adding by remember { mutableStateOf(false) }
+              if (adding) AddSheet(onAction) { adding = false }
               val context = LocalContext.current.applicationContext
               val scope = rememberCoroutineScope()
               var updating by remember { mutableStateOf(false) }
@@ -170,10 +173,10 @@ jobs:
               val selected = servers.firstOrNull { it.guid == state.selectedGuid }
 
               val glow by animateColorAsState(if (state.isRunning) Color(0xFF12382C) else Color(0xFF182027), tween(600), label = "glow")
-              Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(glow, Bg, Bg))).safeDrawingPadding()) {
-                  Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+              Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(glow, Bg, Bg))).safeDrawingPadding()) {
+                  Box(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                       when (tab) {
-                    0 -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    0 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         item {
                             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("mat", Modifier.fillMaxWidth(), color = Accent, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
@@ -185,11 +188,13 @@ jobs:
                         val subId = selected?.profile?.subscriptionId ?: servers.firstOrNull()?.profile?.subscriptionId
                         val sub = subId?.let { MmkvManager.decodeSubscription(it) }
                         val list = servers.filter { it.profile.subscriptionId == subId }
+                  .sortedBy { if (it.ping > 0) it.ping else Long.MAX_VALUE }
                         if (sub == null) {
                             item { MatItem(R.drawable.ic_scan_24dp, "Добавить подписку по QR") { onAction(MainAction.ImportQRcode) } }
                         } else {
                             item {
-                                ProviderCard(sub, list.size, { update() }, { testPing(context, list.map { it.guid }) }) { tab = 2 }
+                                ProviderCard(subId, sub, list.size, { update() }, { testPing(context, list.map { it.guid }) },
+                          { onNavigate(MainDestination.Subscriptions) }) { onAction(MainAction.RefreshGroups) }
                             }
                         }
                         items(list, key = { it.guid }) { server ->
@@ -201,10 +206,10 @@ jobs:
                                   Text("Серверы", Modifier.weight(1f), color = Fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
                                   MatIcon(R.drawable.ic_flash_on_24dp, "Проверить пинг") { testPing(context, servers.map { it.guid }) }
                                   MatIcon(R.drawable.ic_refresh_24dp, "Обновить подписки") { update() }
-                                  MatIcon(R.drawable.ic_scan_24dp, "Добавить по QR") { onAction(MainAction.ImportQRcode) }
+                                  MatIcon(R.drawable.ic_add_24dp, "Добавить") { adding = true }
                               }
                               if (servers.isEmpty()) Text("Добавьте подписку по QR или в настройках", color = Muted)
-                              LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                              LazyColumn(contentPadding = PaddingValues(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                   servers.groupBy { it.profile.subscriptionId }.forEach { (subId, list) ->
                                       item(key = "group-$subId") {
                                           val name = MmkvManager.decodeSubscription(subId)?.remarks ?: "Без подписки"
@@ -228,12 +233,14 @@ jobs:
                               MatItem(R.drawable.ic_settings_24dp, "Параметры подключения") { onNavigate(MainDestination.Settings) }
                               MatItem(R.drawable.ic_logcat_24dp, "Журнал ошибок") { onNavigate(MainDestination.Logcat) }
                               MatItem(R.drawable.ic_more_vert_24dp, "Расширенный режим") { showAdvanced = true }
+                      Spacer(Modifier.height(100.dp))
                           }
                       }
                   }
                   val glass = RoundedCornerShape(32.dp)
                   Row(
-                      Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(glass)
+                      Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(glass)
+                          .background(Color(0xD0182127))
                           .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))))
                           .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.06f))), glass)
                           .padding(6.dp),
@@ -294,6 +301,45 @@ jobs:
               )
           }
 
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          private fun AddSheet(onAction: (MainAction) -> Unit, onClose: () -> Unit) {
+              var link by remember { mutableStateOf("") }
+              fun send(action: MainAction) { onClose(); onAction(action) }
+              ModalBottomSheet(onDismissRequest = onClose, containerColor = Card) {
+                  Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                      Text("Добавить", color = Fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                      OutlinedTextField(
+                          value = link, onValueChange = { link = it }, singleLine = true,
+                          placeholder = { Text("Вставьте ссылку") }, modifier = Modifier.fillMaxWidth(),
+                          shape = RoundedCornerShape(16.dp),
+                          colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Fg, unfocusedTextColor = Fg, focusedBorderColor = Accent)
+                      )
+                      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                          listOf(
+                              Triple("Буфер", R.drawable.ic_copy, MainAction.ImportClipboard),
+                              Triple("Файл", R.drawable.ic_file_24dp, MainAction.ImportConfigLocal),
+                              Triple("QR-код", R.drawable.ic_scan_24dp, MainAction.ImportQRcode)
+                          ).forEach { (label, icon, action) ->
+                              Column(
+                                  Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Bg)
+                                      .clickable { send(action) }.padding(vertical = 14.dp),
+                                  horizontalAlignment = Alignment.CenterHorizontally
+                              ) {
+                                  Icon(painterResource(icon), null, tint = Accent)
+                                  Text(label, color = Muted, fontSize = 12.sp)
+                              }
+                          }
+                      }
+                      Button(
+                          onClick = { send(MainAction.ImportBatchConfig(link.trim())) },
+                          enabled = link.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
+                          colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF06231A))
+                      ) { Text("Добавить") }
+                  }
+              }
+          }
+
           private data class Server(val guid: String, val profile: ProfileItem, val ping: Long)
 
           @Composable
@@ -341,7 +387,29 @@ jobs:
           }
 
           @Composable
-          private fun ProviderCard(sub: SubscriptionItem, count: Int, onUpdate: () -> Unit, onPing: () -> Unit, onMore: () -> Unit) {
+          private fun ProviderCard(
+              subId: String, sub: SubscriptionItem, count: Int,
+              onUpdate: () -> Unit, onPing: () -> Unit, onSettings: () -> Unit, onDeleted: () -> Unit
+          ) {
+              var menu by remember { mutableStateOf(false) }
+              var confirm by remember { mutableStateOf(false) }
+              val context = LocalContext.current
+              val announce = MmkvManager.decodeSettingsString("mat_announce_$subId").orEmpty()
+              if (confirm) {
+                  AlertDialog(
+                      onDismissRequest = { confirm = false },
+                      title = { Text("Удалить подписку?") },
+                      text = { Text("Серверы этой подписки тоже удалятся.") },
+                      confirmButton = {
+                          TextButton(onClick = {
+                              confirm = false
+                              MmkvManager.removeSubscription(subId)
+                              onDeleted()
+                          }) { Text("Удалить", color = Color(0xFFFF6B6B)) }
+                      },
+                      dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } }
+                  )
+              }
               val info = sub.usageInfo
               val shape = RoundedCornerShape(24.dp)
               val uri = LocalUriHandler.current
@@ -353,7 +421,31 @@ jobs:
                       Text(info?.title ?: sub.remarks, Modifier.weight(1f), color = Fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                       MatIcon(R.drawable.ic_refresh_24dp, "Обновить подписку", onUpdate)
                       MatIcon(R.drawable.ic_flash_on_24dp, "Проверить пинг", onPing)
-                      MatIcon(R.drawable.ic_more_vert_24dp, "Ещё", onMore)
+                      Box {
+                          MatIcon(R.drawable.ic_more_vert_24dp, "Ещё") { menu = true }
+                          DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                              DropdownMenuItem(
+                                  text = { Text("Настройки") },
+                                  leadingIcon = { Icon(painterResource(R.drawable.ic_settings_24dp), null) },
+                                  onClick = { menu = false; onSettings() }
+                              )
+                              DropdownMenuItem(
+                                  text = { Text("Поделиться") },
+                                  leadingIcon = { Icon(painterResource(R.drawable.ic_share_24dp), null) },
+                                  onClick = {
+                                      menu = false
+                                      val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, sub.url)
+                                      runCatching { context.startActivity(Intent.createChooser(send, "Поделиться подпиской")) }
+                                  }
+                              )
+                              HorizontalDivider()
+                              DropdownMenuItem(
+                                  text = { Text("Удалить", color = Color(0xFFFF6B6B)) },
+                                  leadingIcon = { Icon(painterResource(R.drawable.ic_delete_24dp), null, tint = Color(0xFFFF6B6B)) },
+                                  onClick = { menu = false; confirm = true }
+                              )
+                          }
+                      }
                   }
                   val expire = info?.expire ?: 0L
                   val days = (expire - System.currentTimeMillis() / 1000) / 86400
@@ -369,6 +461,7 @@ jobs:
                           Box(Modifier.fillMaxWidth((used.toFloat() / total).coerceIn(0f, 1f)).fillMaxHeight().background(Accent))
                       }
                   }
+                  if (announce.isNotBlank()) Text(announce, color = Muted, fontSize = 14.sp)
                   val links = listOf("Поддержка" to info?.supportUrl, "Сайт" to info?.webPageUrl).filter { !it.second.isNullOrBlank() }
                   if (links.isNotEmpty()) {
                       Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -423,6 +516,14 @@ jobs:
 
           // Converts VLESS "settings.vnext" from subscriptions to the flat format of new Xray
           object MatFix {
+              // The panel may send the description as plain text or "base64:..."
+              fun announce(value: String?): String = runCatching {
+                  val text = value.orEmpty()
+                  if (text.startsWith("base64:"))
+                      String(android.util.Base64.decode(text.removePrefix("base64:"), android.util.Base64.DEFAULT))
+                  else text
+              }.getOrDefault("")
+
               fun flatten(config: String): String = runCatching {
                   val root = JsonParser.parseString(config).asJsonObject
                   root.getAsJsonArray("outbounds")?.forEach { element ->
@@ -443,6 +544,8 @@ jobs:
               }.getOrDefault(config)
           }
           KOTLIN
+          sed -i 's/usageInfo = SubscriptionInfoParser.parse($/MmkvManager.encodeSettings("mat_announce_" + it.guid, com.v2ray.ang.core.MatFix.announce(headers["announce"]))\n                usageInfo = SubscriptionInfoParser.parse(/' $DIR/handler/AngConfigManager.kt
+          grep -q 'mat_announce_' $DIR/handler/AngConfigManager.kt
           sed -i 's/coreController.startLoop(result.content, tunFd)/coreController.startLoop(MatFix.flatten(result.content), tunFd)/' $DIR/core/CoreServiceManager.kt
           sed -i 's/CoreNativeManager.measureOutboundDelay(configResult.content,/CoreNativeManager.measureOutboundDelay(com.v2ray.ang.core.MatFix.flatten(configResult.content),/' $DIR/service/RealPingWorkerService.kt
           grep -q 'MatFix.flatten' $DIR/core/CoreServiceManager.kt
