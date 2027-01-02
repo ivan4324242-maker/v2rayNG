@@ -1,4 +1,4 @@
-name: Build mat
+name: Build Mat
 
 on:
   workflow_dispatch:
@@ -51,9 +51,9 @@ jobs:
         run: |
           cd V2rayNG/app
           sed -i 's/applicationId = "com.v2ray.ang"/applicationId = "com.v2ray.ang.mat"/' build.gradle.kts
-          sed -i 's/"v2rayNG_/"mat_/' build.gradle.kts
+          sed -i 's/"v2rayNG_/"Mat_/' build.gradle.kts
           sed -i 's/android:targetPackage="com.v2ray.ang"/android:targetPackage="com.v2ray.ang.mat"/' src/main/res/xml/shortcuts.xml
-          sed -i 's/\(name="app_name"[^>]*>\)v2rayNG</\1mat</' src/main/res/values*/strings.xml
+          sed -i 's/\(name="app_name"[^>]*>\)v2rayNG</\1Mat</' src/main/res/values*/strings.xml
 
       - name: Mat home screen
         run: |
@@ -215,36 +215,41 @@ jobs:
 
               val glow by animateColorAsState(if (state.isRunning) pick(0xFFCBEFDF, 0xFF12382C) else pick(0xFFE3EAE8, 0xFF182027), tween(600), label = "glow")
               Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(glow, Bg, Bg))).safeDrawingPadding()) {
-                  Box(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 720.dp).padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                  Box(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = if (tv) 1100.dp else 720.dp).padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                       when (tab) {
-                    0 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item {
-                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("mat", Modifier.fillMaxWidth(), color = Accent, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
-                                if (notice) {
-                                    Text("✓ Подписка обновлена",
-                                        Modifier.padding(vertical = 8.dp).clip(CircleShape).background(Selected).padding(horizontal = 18.dp, vertical = 10.dp),
-                                        color = Accent, fontWeight = FontWeight.Bold)
+                    0 -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        val hero: @Composable () -> Unit = {
+                                  Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                      Text("Mat", Modifier.fillMaxWidth(), color = Accent, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                                      if (notice) {
+                                          Text("✓ Подписка обновлена",
+                                              Modifier.padding(vertical = 8.dp).clip(CircleShape).background(Selected).padding(horizontal = 18.dp, vertical = 10.dp),
+                                              color = Accent, fontWeight = FontWeight.Bold)
+                                      }
+                                      PowerButton(state.isRunning) { onAction(MainAction.ToggleService) }
+                                      val started = tick.let { MmkvManager.decodeSettingsString("mat_connected_at")?.toLongOrNull() ?: 0L }
+                                      val seconds = if (state.isRunning && started > 0) ((SystemClock.elapsedRealtime() - started) / 1000).coerceAtLeast(0) else 0L
+                                      val clock = if (seconds >= 3600) String.format(Locale.US, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+                                      else String.format(Locale.US, "%02d:%02d", seconds / 60, seconds % 60)
+                                      Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(clock, color = if (state.isRunning) Fg else Muted, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                                val uid = android.os.Process.myUid()
+                                fun since(now: Long, key: String): String {
+                                    val base = MmkvManager.decodeSettingsString(key)?.toLongOrNull() ?: now
+                                    return size(if (state.isRunning) (now - base).coerceAtLeast(0) else 0L)
                                 }
-                                PowerButton(state.isRunning) { onAction(MainAction.ToggleService) }
-                                val started = tick.let { MmkvManager.decodeSettingsString("mat_connected_at")?.toLongOrNull() ?: 0L }
-                                val seconds = if (state.isRunning && started > 0) ((SystemClock.elapsedRealtime() - started) / 1000).coerceAtLeast(0) else 0L
-                                val clock = if (seconds >= 3600) String.format(Locale.US, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-                                else String.format(Locale.US, "%02d:%02d", seconds / 60, seconds % 60)
-                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                          Text(clock, color = if (state.isRunning) Fg else Muted, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                          val uid = android.os.Process.myUid()
-                          fun since(now: Long, key: String): String {
-                              val base = MmkvManager.decodeSettingsString(key)?.toLongOrNull() ?: now
-                              return size(if (state.isRunning) (now - base).coerceAtLeast(0) else 0L)
-                          }
-                          Text("↓ " + since(TrafficStats.getUidRxBytes(uid), "mat_rx") + "\n↑ " + since(TrafficStats.getUidTxBytes(uid), "mat_tx"),
-                              color = Muted, fontSize = 13.sp)
-                      }
-                                Text(if (state.isRunning) "Вы защищены" else "Нажмите для подключения",
-                                    color = if (state.isRunning) Accent else Muted, fontSize = 18.sp)
+                                Text("↓ " + since(TrafficStats.getUidRxBytes(uid), "mat_rx") + "\n↑ " + since(TrafficStats.getUidTxBytes(uid), "mat_tx"),
+                                    color = Muted, fontSize = 13.sp)
                             }
+                                      Text(if (state.isRunning) "Вы защищены" else "Нажмите для подключения",
+                                          color = if (state.isRunning) Accent else Muted, fontSize = 18.sp)
+                                  }
                         }
+                        // TV: the button stays on the left, the subscription and servers scroll on the right
+                        if (tv) Box(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 100.dp),
+                            contentAlignment = Alignment.TopCenter) { hero() }
+                        LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (!tv) item { hero() }
                         val subId = selected?.profile?.subscriptionId ?: servers.firstOrNull()?.profile?.subscriptionId
                         val sub = subId?.let { MmkvManager.decodeSubscription(it) }
                         val list = servers.filter { it.profile.subscriptionId == subId }
@@ -263,6 +268,7 @@ jobs:
                         items(if (collapsed) emptyList() else list, key = { it.guid }) { server ->
                             ServerCard(server, server.guid == state.selectedGuid) { onAction(MainAction.SelectServer(server.guid)) }
                         }
+                    }
                     }
                           1 -> Column(Modifier.fillMaxSize()) {
                               Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -565,7 +571,7 @@ jobs:
                           val page = when {
                               !valid -> "Not found"
                               received != null -> "<h2>Отправлено. Смотрите на телевизор.</h2>"
-                              else -> "<form method=post><h2>mat</h2><input name=link placeholder='Ссылка подписки' style='width:100%;font-size:18px'><p><button style='font-size:18px'>Отправить</button></form>"
+                              else -> "<form method=post><h2>Mat</h2><input name=link placeholder='Ссылка подписки' style='width:100%;font-size:18px'><p><button style='font-size:18px'>Отправить</button></form>"
                           }
                           val html = "<meta charset=utf-8><meta name=viewport content='width=device-width'>$page".toByteArray()
                           val status = if (valid) "200 OK" else "404 Not Found"
@@ -932,7 +938,7 @@ jobs:
           for f in glob.glob(str(main / 'res/values*/*.xml')):
               x = pathlib.Path(f)
               text = x.read_text()
-              new = re.sub(r'(>[^<]*)', lambda m: m.group(1).replace('v2rayNG', 'mat'), text)
+              new = re.sub(r'(>[^<]*)', lambda m: m.group(1).replace('v2rayNG', 'Mat'), text)
               if new != text:
                   x.write_text(new)
           log = main / 'java/com/v2ray/ang/vm/LogcatViewModel.kt'
@@ -1015,5 +1021,5 @@ jobs:
         run: |
           gh release create "mat-${{ github.run_number }}" V2rayNG/app/build/outputs/apk/playstore/debug/*.apk \
             -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "mat $MAT_VERSION" \
+            --title "Mat $MAT_VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md"
