@@ -158,6 +158,7 @@ jobs:
               }
               var tab by rememberSaveable { mutableIntStateOf(0) }
               var adding by remember { mutableStateOf(false) }
+              var collapsed by remember { mutableStateOf(MmkvManager.decodeSettingsString("mat_collapsed") == "1") }
               val tv = isTv()
               var receiving by remember { mutableStateOf(false) }
               if (receiving) ReceiveDialog({ receiving = false; onAction(MainAction.ImportBatchConfig(it)) }) { receiving = false }
@@ -165,6 +166,8 @@ jobs:
               val context = LocalContext.current.applicationContext
               val scope = rememberCoroutineScope()
               var updating by remember { mutableStateOf(false) }
+              var notice by remember { mutableStateOf(false) }
+              LaunchedEffect(notice) { if (notice) { delay(3000); notice = false } }
               // Update every subscription, not only the group selected on the old screen
               val update: () -> Unit = {
                   if (!updating) {
@@ -182,7 +185,8 @@ jobs:
                               updating = false
                           }
                           onAction(MainAction.RefreshGroups)
-                          Toast.makeText(context, if (ok) "Подписка обновлена" else "Не удалось обновить подписку", Toast.LENGTH_LONG).show()
+                          if (ok && tab == 0) notice = true
+                          else Toast.makeText(context, if (ok) "Подписка обновлена" else "Не удалось обновить подписку", Toast.LENGTH_LONG).show()
                       }
                   }
               }
@@ -206,6 +210,11 @@ jobs:
                         item {
                             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("mat", Modifier.fillMaxWidth(), color = Accent, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                                if (notice) {
+                                    Text("✓ Подписка обновлена",
+                                        Modifier.padding(vertical = 8.dp).clip(CircleShape).background(Selected).padding(horizontal = 18.dp, vertical = 10.dp),
+                                        color = Accent, fontWeight = FontWeight.Bold)
+                                }
                                 PowerButton(state.isRunning) { onAction(MainAction.ToggleService) }
                                 val started = tick.let { MmkvManager.decodeSettingsString("mat_connected_at")?.toLongOrNull() ?: 0L }
                                 val seconds = if (state.isRunning && started > 0) ((SystemClock.elapsedRealtime() - started) / 1000).coerceAtLeast(0) else 0L
@@ -224,11 +233,14 @@ jobs:
                             item { MatItem(R.drawable.ic_add_24dp, "Вставить подписку") { if (tv) receiving = true else adding = true } }
                         } else {
                             item {
-                                ProviderCard(subId, sub, list.size, { update() }, { testPing(context, list.map { it.guid }) },
+                                ProviderCard(collapsed, {
+                              collapsed = !collapsed
+                              MmkvManager.encodeSettings("mat_collapsed", if (collapsed) "1" else "0")
+                          }, subId, sub, list.size, { update() }, { testPing(context, list.map { it.guid }) },
                           { onNavigate(MainDestination.Subscriptions) }) { onAction(MainAction.RefreshGroups) }
                             }
                         }
-                        items(list, key = { it.guid }) { server ->
+                        items(if (collapsed) emptyList() else list, key = { it.guid }) { server ->
                             ServerCard(server, server.guid == state.selectedGuid) { onAction(MainAction.SelectServer(server.guid)) }
                         }
                     }
@@ -591,6 +603,7 @@ jobs:
 
           @Composable
           private fun ProviderCard(
+              collapsed: Boolean, onToggle: () -> Unit,
               subId: String, sub: SubscriptionItem, count: Int,
               onUpdate: () -> Unit, onPing: () -> Unit, onSettings: () -> Unit, onDeleted: () -> Unit
           ) {
@@ -621,6 +634,7 @@ jobs:
                   verticalArrangement = Arrangement.spacedBy(10.dp)
               ) {
                   Row(verticalAlignment = Alignment.CenterVertically) {
+                      TextButton(onClick = onToggle) { Text(if (collapsed) "▶" else "▼", color = Accent, fontSize = 16.sp) }
                       Text(info?.title ?: sub.remarks, Modifier.weight(1f), color = Fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                       MatIcon(R.drawable.ic_refresh_24dp, "Обновить подписку", onUpdate)
                       MatIcon(R.drawable.ic_flash_on_24dp, "Проверить пинг", onPing)
@@ -650,6 +664,7 @@ jobs:
                           }
                       }
                   }
+                  if (collapsed) return@Column
                   val expire = info?.expire ?: 0L
                   val days = (expire - System.currentTimeMillis() / 1000) / 86400
                   val used = (info?.upload ?: 0L) + (info?.download ?: 0L)
