@@ -328,6 +328,7 @@ jobs:
           // Real delay through each server, including the JSON profiles that TCP ping cannot test
           private fun testPing(context: Context, guids: List<String>) {
               if (guids.isEmpty()) return
+              Toast.makeText(context, "Проверка пинга…", Toast.LENGTH_SHORT).show()
               guids.forEach { MmkvManager.encodeServerTestDelayMillis(it, 0L) }
               MessageHelper.sendMsg2TestService(
                   context,
@@ -869,7 +870,7 @@ jobs:
         run: |
           cd V2rayNG
           chmod +x gradlew
-          ./gradlew assemblePlaystoreDebug -PNDK_VERSION="$NDK_VERSION" -PABI_FILTERS='arm64-v8a;armeabi-v7a'
+          ./gradlew assemblePlaystoreDebug -PNDK_VERSION="$NDK_VERSION" -PABI_FILTERS='arm64-v8a;armeabi-v7a' -Pandroid.injected.signing.store.file="$HOME/.android/debug.keystore" -Pandroid.injected.signing.store.password=android -Pandroid.injected.signing.key.alias=androiddebugkey -Pandroid.injected.signing.key.password=android
 
       - name: Publish release
         env:
