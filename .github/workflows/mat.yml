@@ -73,8 +73,6 @@ jobs:
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.draw.clip
-          import androidx.compose.ui.draw.blur
-          import androidx.compose.ui.draw.shadow
           import androidx.compose.ui.graphics.Color
           import androidx.compose.ui.text.font.FontWeight
           import androidx.compose.ui.unit.dp
@@ -85,6 +83,10 @@ jobs:
           import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
+          import androidx.compose.ui.platform.LocalUriHandler
+          import com.google.gson.JsonParser
+          import com.v2ray.ang.dto.entities.SubscriptionItem
+          import com.v2ray.ang.enums.EConfigType
           import android.widget.Toast
           import com.v2ray.ang.handler.AngConfigManager
           import kotlinx.coroutines.CancellationException
@@ -171,22 +173,29 @@ jobs:
               Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(glow, Bg, Bg))).safeDrawingPadding()) {
                   Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                       when (tab) {
-                          0 -> Column(Modifier.fillMaxSize(), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
-                              Text("mat", color = Fg, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
-                              Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                  PowerButton(state.isRunning) { onAction(MainAction.ToggleService) }
-                                  Spacer(Modifier.height(20.dp))
-                                  Text(if (state.isRunning) "Вы защищены" else "Не подключено", color = if (state.isRunning) Accent else Muted, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                  Text(if (state.isRunning) "Нажмите, чтобы отключить" else "Нажмите, чтобы подключить", color = Muted, fontSize = 13.sp)
-                              }
-                              val expire = selected?.let { MmkvManager.decodeSubscription(it.profile.subscriptionId)?.usageInfo?.expire } ?: 0L
-                              val date = if (expire > 0) SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(expire * 1000)) else "—"
-                              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                  if (selected == null) MatItem(R.drawable.ic_add_24dp, "Выбрать сервер") { tab = 1 }
-                                  else ServerCard(selected, false) { tab = 1 }
-                                  Text("Подписка до: $date", color = Muted, fontSize = 13.sp)
-                              }
-                          }
+                    0 -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("mat", Modifier.fillMaxWidth(), color = Accent, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                                PowerButton(state.isRunning) { onAction(MainAction.ToggleService) }
+                                Text(if (state.isRunning) "Вы защищены" else "Нажмите для подключения",
+                                    color = if (state.isRunning) Accent else Muted, fontSize = 18.sp)
+                            }
+                        }
+                        val subId = selected?.profile?.subscriptionId ?: servers.firstOrNull()?.profile?.subscriptionId
+                        val sub = subId?.let { MmkvManager.decodeSubscription(it) }
+                        val list = servers.filter { it.profile.subscriptionId == subId }
+                        if (sub == null) {
+                            item { MatItem(R.drawable.ic_scan_24dp, "Добавить подписку по QR") { onAction(MainAction.ImportQRcode) } }
+                        } else {
+                            item {
+                                ProviderCard(sub, list.size, { update() }, { testPing(context, list.map { it.guid }) }) { tab = 2 }
+                            }
+                        }
+                        items(list, key = { it.guid }) { server ->
+                            ServerCard(server, server.guid == state.selectedGuid) { onAction(MainAction.SelectServer(server.guid)) }
+                        }
+                    }
                           1 -> Column(Modifier.fillMaxSize()) {
                               Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                   Text("Серверы", Modifier.weight(1f), color = Fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
@@ -222,80 +231,31 @@ jobs:
                           }
                       }
                   }
-                  // Layered glass dock: translucent material, soft internal glow and specular highlights.
-                  // The blurred glow is decorative; Android Compose does not provide true backdrop blur here.
                   val glass = RoundedCornerShape(32.dp)
-                  Box(
-                      Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth()
-                          .shadow(24.dp, glass)
-                          .clip(glass)
-                          .background(
-                              Brush.verticalGradient(
-                                  listOf(
-                                      Color(0xE6FFFFFF).copy(alpha = 0.20f),
-                                      Color(0xCC26343B).copy(alpha = 0.88f),
-                                      Color(0xE610171C).copy(alpha = 0.96f)
-                                  )
-                              )
-                          )
-                          .border(
-                              1.dp,
-                              Brush.verticalGradient(
-                                  listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.07f))
-                              ),
-                              glass
-                          )
+                  Row(
+                      Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(glass)
+                          .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))))
+                          .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.06f))), glass)
+                          .padding(6.dp),
+                      horizontalArrangement = Arrangement.spacedBy(6.dp)
                   ) {
-                      // Soft blurred highlights inside the glass surface.
-                      Box(Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 2.dp).size(92.dp, 34.dp)
-                          .blur(22.dp).background(Color.White.copy(alpha = 0.13f), CircleShape))
-                      Box(Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 2.dp).size(76.dp, 28.dp)
-                          .blur(20.dp).background(Accent.copy(alpha = 0.10f), CircleShape))
-
-                      Row(
-                          Modifier.fillMaxWidth().padding(6.dp),
-                          horizontalArrangement = Arrangement.spacedBy(6.dp)
-                      ) {
-                          listOf(
-                              "Главная" to R.drawable.ic_play_24dp,
-                              "Серверы" to R.drawable.ic_routing_24dp,
-                              "Настройки" to R.drawable.ic_settings_24dp
-                          ).forEachIndexed { i, (label, icon) ->
-                              val active = tab == i
-                              val fill by animateColorAsState(
-                                  if (active) Color.White.copy(alpha = 0.19f) else Color.Transparent,
-                                  tween(320), label = "tabGlass"
-                              )
-                              val tint by animateColorAsState(if (active) Accent else Muted, tween(260), label = "tabTint")
-                              val tabShape = RoundedCornerShape(26.dp)
-                              Column(
-                                  Modifier.weight(1f).clip(tabShape)
-                                      .background(
-                                          if (active) Brush.verticalGradient(
-                                              listOf(Color.White.copy(alpha = 0.20f), fill, Color.White.copy(alpha = 0.045f))
-                                          ) else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-                                      )
-                                      .border(
-                                          if (active) 1.dp else 0.dp,
-                                          if (active) Color.White.copy(alpha = 0.25f) else Color.Transparent,
-                                          tabShape
-                                      )
-                                      .selectable(selected = active, role = Role.Tab) { tab = i }
-                                      .padding(vertical = 9.dp),
-                                  horizontalAlignment = Alignment.CenterHorizontally
-                              ) {
-                                  Icon(painterResource(icon), null, tint = tint)
-                                  Text(label, color = tint, fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-                              }
+                      listOf(
+                          "Главная" to R.drawable.ic_play_24dp,
+                          "Серверы" to R.drawable.ic_routing_24dp,
+                          "Настройки" to R.drawable.ic_settings_24dp
+                      ).forEachIndexed { i, (label, icon) ->
+                          val active = tab == i
+                          val fill by animateColorAsState(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent, tween(250), label = "tab")
+                          val tint = if (active) Accent else Muted
+                          Column(
+                              Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(fill)
+                                  .selectable(selected = active, role = Role.Tab) { tab = i }
+                                  .padding(vertical = 9.dp),
+                              horizontalAlignment = Alignment.CenterHorizontally
+                          ) {
+                              Icon(painterResource(icon), null, tint = tint)
+                              Text(label, color = tint, fontSize = 12.sp)
                           }
-                      }
-
-                      Canvas(Modifier.matchParentSize()) {
-                          val inset = 24.dp.toPx()
-                          drawLine(
-                              Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.58f), Color.White.copy(alpha = 0.18f), Color.Transparent)),
-                              Offset(inset, 1.dp.toPx()), Offset(size.width - inset, 1.dp.toPx()), 1.dp.toPx()
-                          )
                       }
                   }
               }
@@ -338,107 +298,52 @@ jobs:
 
           @Composable
           private fun ServerCard(server: Server, selected: Boolean, onClick: () -> Unit) {
-              val shape = RoundedCornerShape(16.dp)
+              val shape = RoundedCornerShape(20.dp)
+              val name = server.profile.remarks.trim()
+              val hasFlag = name.length >= 4 && name.codePointAt(0) in 0x1F1E6..0x1F1FF && name.codePointAt(2) in 0x1F1E6..0x1F1FF
+              val badge = if (hasFlag) name.substring(0, 4) else name.take(1).uppercase()
+              val title = if (hasFlag) name.substring(4).trim() else name
+              val tags = remember(server.guid) { serverTags(server) }
               Row(
-                  Modifier.fillMaxWidth().clip(shape).background(Card)
-                      .border(1.dp, if (selected) Accent else Card, shape)
-                      .clickable(onClick = onClick).padding(16.dp),
+                  Modifier.fillMaxWidth().clip(shape).background(if (selected) Color(0xFF17302A) else Card)
+                      .border(1.dp, if (selected) Accent else Color.White.copy(alpha = 0.06f), shape)
+                      .clickable(onClick = onClick).padding(14.dp),
                   verticalAlignment = Alignment.CenterVertically
               ) {
-                  Column(Modifier.weight(1f)) {
-                      Text(server.profile.remarks, color = Fg, fontWeight = FontWeight.Bold)
-                      Text(server.profile.configType.name, color = Muted, fontSize = 12.sp)
+                  Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Bg), contentAlignment = Alignment.Center) {
+                      Text(badge, color = Fg, fontSize = 22.sp)
+                  }
+                  Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                      Text(title, color = Fg, fontWeight = FontWeight.Bold)
+                      Text(tags, color = Color(0xFF8FBFFF), fontSize = 12.sp)
                   }
                   val ping = server.ping
-                  Text(
-                      when { ping > 0 -> "$ping мс"; ping < 0 -> "нет ответа"; else -> "—" },
-                      color = when { ping < 0 -> Color(0xFFFF8A80); ping in 1..300 -> Accent; ping > 300 -> Color(0xFFFFD166); else -> Muted },
-                      fontSize = 14.sp
-                  )
+                  val tone = when { ping < 0 -> Color(0xFFFF8A80); ping in 1..150 -> Accent; ping > 150 -> Color(0xFFFFD166); else -> Muted }
+                  Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
+                  Text(when { ping > 0 -> " $ping мс"; ping < 0 -> " нет ответа"; else -> " —" }, color = tone, fontSize = 13.sp)
               }
           }
 
-          @Composable
-          private fun MatItem(icon: Int, label: String, onClick: () -> Unit) {
-              Row(
-                  Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card)
-                      .clickable(onClick = onClick).padding(18.dp),
-                  verticalAlignment = Alignment.CenterVertically
-              ) {
-                  Icon(painterResource(icon), null, tint = Accent)
-                  Spacer(Modifier.width(16.dp))
-                  Text(label, color = Fg)
+          // Protocol, transport and security; JSON profiles keep them inside the raw config
+          private fun serverTags(server: Server): String {
+              val profile = server.profile
+              if (profile.configType != EConfigType.CUSTOM) {
+                  return listOfNotNull(profile.configType.name, profile.network, profile.security)
+                      .filter { it.isNotBlank() }.joinToString(" · ") { it.uppercase() }
               }
+              return runCatching {
+                  val out = JsonParser.parseString(MmkvManager.decodeServerRaw(server.guid)).asJsonObject
+                      .getAsJsonArray("outbounds").get(0).asJsonObject
+                  val stream = out.getAsJsonObject("streamSettings")
+                  listOfNotNull(out.get("protocol")?.asString, stream?.get("network")?.asString, stream?.get("security")?.asString, "json")
+                      .joinToString(" · ") { it.uppercase() }
+              }.getOrDefault("JSON")
           }
 
           @Composable
-          private fun MatIcon(icon: Int, label: String, onClick: () -> Unit) {
-              IconButton(onClick = onClick) { Icon(painterResource(icon), label, tint = Fg) }
-          }
-          KOTLIN
-          OLD='        MainScreen(mainViewModel, onAction, onNavigate)'
-          NEW='        MatRoot(mainViewModel, onAction, onNavigate) { MainScreen(mainViewModel, onAction, onNavigate) }'
-          grep -qF "$OLD" $DIR/MainActivity.kt
-          sed -i "s/^$OLD\$/$NEW/" $DIR/MainActivity.kt
-
-      - name: Fix old VLESS format
-        run: |
-          DIR=V2rayNG/app/src/main/java/com/v2ray/ang
-          cat > $DIR/core/MatFix.kt <<'KOTLIN'
-          package com.v2ray.ang.core
-
-          import com.google.gson.JsonParser
-
-          // Converts VLESS "settings.vnext" from subscriptions to the flat format of new Xray
-          object MatFix {
-              fun flatten(config: String): String = runCatching {
-                  val root = JsonParser.parseString(config).asJsonObject
-                  root.getAsJsonArray("outbounds")?.forEach { element ->
-                      val outbound = element.asJsonObject
-                      if (outbound.get("protocol")?.asString != "vless") return@forEach
-                      val settings = outbound.getAsJsonObject("settings") ?: return@forEach
-                      val server = settings.getAsJsonArray("vnext")?.takeIf { it.size() == 1 }
-                          ?.get(0)?.asJsonObject ?: return@forEach
-                      val user = server.getAsJsonArray("users")?.takeIf { it.size() > 0 }
-                          ?.get(0)?.asJsonObject ?: return@forEach
-                      val flat = user.deepCopy()
-                      flat.add("address", server.get("address"))
-                      flat.add("port", server.get("port"))
-                      settings.entrySet().filter { it.key != "vnext" }.forEach { flat.add(it.key, it.value) }
-                      outbound.add("settings", flat)
-                  }
-                  root.toString()
-              }.getOrDefault(config)
-          }
-          KOTLIN
-          sed -i 's/coreController.startLoop(result.content, tunFd)/coreController.startLoop(MatFix.flatten(result.content), tunFd)/' $DIR/core/CoreServiceManager.kt
-          sed -i 's/CoreNativeManager.measureOutboundDelay(configResult.content,/CoreNativeManager.measureOutboundDelay(com.v2ray.ang.core.MatFix.flatten(configResult.content),/' $DIR/service/RealPingWorkerService.kt
-          grep -q 'MatFix.flatten' $DIR/core/CoreServiceManager.kt
-          grep -q 'MatFix.flatten' $DIR/service/RealPingWorkerService.kt
-
-      - name: Mat icon
-        run: |
-          cd V2rayNG/app/src/main
-          cat > res/drawable/mat_icon.xml <<'XML'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp" android:height="108dp"
-              android:viewportWidth="108" android:viewportHeight="108">
-              <path android:fillColor="#0F1417" android:pathData="M54,4a50,50 0,1 1,-0.1 0z"/>
-              <path android:strokeColor="#4FE0A8" android:strokeWidth="10"
-                  android:strokeLineCap="round" android:strokeLineJoin="round"
-                  android:pathData="M31,72 L31,38 L54,62 L77,38 L77,72"/>
-          </vector>
-          XML
-          sed -i '/<application/,/>/{s#android:icon="[^"]*"#android:icon="@drawable/mat_icon"#; s#android:roundIcon="[^"]*"#android:roundIcon="@drawable/mat_icon"#}' AndroidManifest.xml
-          grep -q '@drawable/mat_icon' AndroidManifest.xml
-
-      - name: Build APK
-        run: |
-          cd V2rayNG
-          chmod +x gradlew
-          ./gradlew assemblePlaystoreDebug -PNDK_VERSION="$NDK_VERSION" -PABI_FILTERS=arm64-v8a
-
-      - uses: actions/upload-artifact@v7
-        with:
-          archive: false
-          path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
+          private fun ProviderCard(sub: SubscriptionItem, count: Int, onUpdate: () -> Unit, onPing: () -> Unit, onMore: () -> Unit) {
+              val info = sub.usageInfo
+              val shape = RoundedCornerShape(24.dp)
+              val uri = LocalUriHandler.current
+              Column(
+                  Modifier.fillMaxWidth().c
