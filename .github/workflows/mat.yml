@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   NDK_VERSION: '30.0.16248370'
@@ -83,6 +83,22 @@ jobs:
           import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
+          import android.content.res.Configuration
+          import androidx.compose.foundation.Image
+          import androidx.compose.ui.composed
+          import androidx.compose.ui.focus.onFocusChanged
+          import androidx.compose.ui.graphics.Shape
+          import androidx.compose.ui.graphics.asImageBitmap
+          import androidx.compose.ui.platform.LocalConfiguration
+          import com.v2ray.ang.ui.tv.main.TvMainScreen
+          import com.v2ray.ang.util.QRCodeDecoder
+          import java.net.Inet4Address
+          import java.net.NetworkInterface
+          import java.net.ServerSocket
+          import java.net.URLDecoder
+          import java.util.UUID
+          import com.v2ray.ang.ui.mobile.compose.ThemeManager
+          import com.v2ray.ang.ui.mobile.compose.resolveDarkTheme
           import android.content.Intent
           import androidx.compose.ui.platform.LocalUriHandler
           import com.google.gson.JsonParser
@@ -119,14 +135,20 @@ jobs:
           import com.v2ray.ang.ui.mobile.main.component.MainDestination
           import kotlinx.coroutines.delay
 
-          private val Bg = Color(0xFF0F1417)
-          private val Card = Color(0xFF1B2328)
-          private val Fg = Color(0xFFF2F5F4)
-          private val Muted = Color(0xFFA9B7B5)
-          private val Accent = Color(0xFF4FE0A8)
+          private var matLight by mutableStateOf(false)
+          private fun pick(light: Long, dark: Long) = Color(if (matLight) light else dark)
+          private val Bg get() = pick(0xFFF3F6F5, 0xFF0F1417)
+          private val Card get() = pick(0xFFFFFFFF, 0xFF1B2328)
+          private val Fg get() = pick(0xFF101816, 0xFFF2F5F4)
+          private val Muted get() = pick(0xFF56655F, 0xFFA9B7B5)
+          private val Accent get() = pick(0xFF00875A, 0xFF4FE0A8)
+          private val OnAccent get() = pick(0xFFFFFFFF, 0xFF06231A)
+          private val Selected get() = pick(0xFFDDF3E9, 0xFF17302A)
+          private val Line get() = pick(0xFF101816, 0xFFFFFFFF)
 
           @Composable
           fun MatRoot(vm: MainViewModel, onAction: (MainAction) -> Unit, onNavigate: (MainDestination) -> Unit, advanced: @Composable () -> Unit) {
+              matLight = !resolveDarkTheme()
               var showAdvanced by rememberSaveable { mutableStateOf(false) }
               if (showAdvanced) {
                   advanced()
@@ -135,6 +157,9 @@ jobs:
               }
               var tab by rememberSaveable { mutableIntStateOf(0) }
               var adding by remember { mutableStateOf(false) }
+              val tv = isTv()
+              var receiving by remember { mutableStateOf(false) }
+              if (receiving) ReceiveDialog({ receiving = false; onAction(MainAction.ImportBatchConfig(it)) }) { receiving = false }
               if (adding) AddSheet(onAction) { adding = false }
               val context = LocalContext.current.applicationContext
               val scope = rememberCoroutineScope()
@@ -172,9 +197,9 @@ jobs:
               }
               val selected = servers.firstOrNull { it.guid == state.selectedGuid }
 
-              val glow by animateColorAsState(if (state.isRunning) Color(0xFF12382C) else Color(0xFF182027), tween(600), label = "glow")
+              val glow by animateColorAsState(if (state.isRunning) pick(0xFFCBEFDF, 0xFF12382C) else pick(0xFFE3EAE8, 0xFF182027), tween(600), label = "glow")
               Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(glow, Bg, Bg))).safeDrawingPadding()) {
-                  Box(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                  Box(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 720.dp).padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                       when (tab) {
                     0 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         item {
@@ -190,7 +215,7 @@ jobs:
                         val list = servers.filter { it.profile.subscriptionId == subId }
                   .sortedBy { if (it.ping > 0) it.ping else Long.MAX_VALUE }
                         if (sub == null) {
-                            item { MatItem(R.drawable.ic_scan_24dp, "Добавить подписку по QR") { onAction(MainAction.ImportQRcode) } }
+                            item { MatItem(R.drawable.ic_add_24dp, "Вставить подписку") { if (tv) receiving = true else adding = true } }
                         } else {
                             item {
                                 ProviderCard(subId, sub, list.size, { update() }, { testPing(context, list.map { it.guid }) },
@@ -225,7 +250,8 @@ jobs:
                           }
                           else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
                               Text("Настройки", color = Fg, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                              MatItem(R.drawable.ic_scan_24dp, "Добавить подписку по QR") { onAction(MainAction.ImportQRcode) }
+                              if (tv) MatItem(R.drawable.ic_add_24dp, "Получить подписку с телефона") { receiving = true }
+                      else MatItem(R.drawable.ic_scan_24dp, "Добавить подписку по QR") { onAction(MainAction.ImportQRcode) }
                               MatItem(R.drawable.ic_refresh_24dp, "Обновить подписку") { update() }
                               MatItem(R.drawable.ic_add_24dp, "Мои подписки") { onNavigate(MainDestination.Subscriptions) }
                               MatItem(R.drawable.ic_per_apps_24dp, "VPN для приложений") { onNavigate(MainDestination.PerAppProxy) }
@@ -233,6 +259,8 @@ jobs:
                               MatItem(R.drawable.ic_settings_24dp, "Параметры подключения") { onNavigate(MainDestination.Settings) }
                               MatItem(R.drawable.ic_logcat_24dp, "Журнал ошибок") { onNavigate(MainDestination.Logcat) }
                               MatItem(R.drawable.ic_more_vert_24dp, "Расширенный режим") { showAdvanced = true }
+                      ThemeBlock()
+                      PingBlock { testPing(context, servers.map { it.guid }) }
                       Spacer(Modifier.height(100.dp))
                           }
                       }
@@ -240,9 +268,9 @@ jobs:
                   val glass = RoundedCornerShape(32.dp)
                   Row(
                       Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(glass)
-                          .background(Color(0xD0182127))
+                          .background(if (matLight) Color(0xE6FFFFFF) else Color(0xD0182127))
                           .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))))
-                          .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.06f))), glass)
+                          .border(1.dp, Brush.verticalGradient(listOf(Line.copy(alpha = 0.25f), Line.copy(alpha = 0.06f))), glass)
                           .padding(6.dp),
                       horizontalArrangement = Arrangement.spacedBy(6.dp)
                   ) {
@@ -252,11 +280,11 @@ jobs:
                           "Настройки" to R.drawable.ic_settings_24dp
                       ).forEachIndexed { i, (label, icon) ->
                           val active = tab == i
-                          val fill by animateColorAsState(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent, tween(250), label = "tab")
+                          val fill by animateColorAsState(if (active) Line.copy(alpha = 0.10f) else Color.Transparent, tween(250), label = "tab")
                           val tint = if (active) Accent else Muted
                           Column(
                               Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(fill)
-                                  .selectable(selected = active, role = Role.Tab) { tab = i }
+                                  .focusRing(RoundedCornerShape(26.dp)).selectable(selected = active, role = Role.Tab) { tab = i }
                                   .padding(vertical = 9.dp),
                               horizontalAlignment = Alignment.CenterHorizontally
                           ) {
@@ -270,7 +298,7 @@ jobs:
 
           @Composable
           private fun PowerButton(on: Boolean, onClick: () -> Unit) {
-              val color by animateColorAsState(if (on) Accent else Color(0xFF39464D), tween(400), label = "color")
+              val color by animateColorAsState(if (on) Accent else pick(0xFFC9D3D0, 0xFF39464D), tween(400), label = "color")
               val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
                   0.92f, 1f, infiniteRepeatable(tween(1400), RepeatMode.Reverse), label = "size"
               )
@@ -278,10 +306,10 @@ jobs:
                   Box(Modifier.size(220.dp).scale(if (on) pulse else 0.94f).clip(CircleShape).background(color.copy(alpha = 0.18f)))
                   Box(
                       Modifier.size(168.dp).clip(CircleShape).background(color)
-                          .clickable(onClickLabel = if (on) "Отключить" else "Подключить", onClick = onClick),
+                          .focusRing(CircleShape).clickable(onClickLabel = if (on) "Отключить" else "Подключить", onClick = onClick),
                       contentAlignment = Alignment.Center
                   ) {
-                      val ink = if (on) Color(0xFF06231A) else Fg
+                      val ink = if (on) OnAccent else Fg
                       Canvas(Modifier.size(64.dp).semantics { contentDescription = if (on) "Отключить" else "Подключить" }) {
                           val width = 7.dp.toPx()
                           drawArc(ink, -60f, 300f, false, style = Stroke(width, cap = StrokeCap.Round))
@@ -305,6 +333,7 @@ jobs:
           @Composable
           private fun AddSheet(onAction: (MainAction) -> Unit, onClose: () -> Unit) {
               var link by remember { mutableStateOf("") }
+              val tv = isTv()
               fun send(action: MainAction) { onClose(); onAction(action) }
               ModalBottomSheet(onDismissRequest = onClose, containerColor = Card) {
                   Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -320,7 +349,7 @@ jobs:
                               Triple("Буфер", R.drawable.ic_copy, MainAction.ImportClipboard),
                               Triple("Файл", R.drawable.ic_file_24dp, MainAction.ImportConfigLocal),
                               Triple("QR-код", R.drawable.ic_scan_24dp, MainAction.ImportQRcode)
-                          ).forEach { (label, icon, action) ->
+                          ).filter { !(tv && it.third == MainAction.ImportQRcode) }.forEach { (label, icon, action) ->
                               Column(
                                   Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Bg)
                                       .clickable { send(action) }.padding(vertical = 14.dp),
@@ -334,10 +363,177 @@ jobs:
                       Button(
                           onClick = { send(MainAction.ImportBatchConfig(link.trim())) },
                           enabled = link.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
-                          colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF06231A))
+                          colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)
                       ) { Text("Добавить") }
                   }
               }
+          }
+
+          @Composable
+          private fun Block(title: String, content: @Composable ColumnScope.() -> Unit) {
+              Text(title, Modifier.padding(top = 8.dp), color = Muted, fontSize = 13.sp)
+              Column(
+                  Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(10.dp), content = content
+              )
+          }
+
+          @Composable
+          private fun Chips(options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) {
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  options.forEach { (label, value) ->
+                      val on = value == current
+                      Box(
+                          Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) Selected else Bg)
+                              .focusRing(RoundedCornerShape(12.dp)).selectable(selected = on, role = Role.RadioButton) { onPick(value) }.padding(vertical = 12.dp),
+                          contentAlignment = Alignment.Center
+                      ) { Text(label, color = if (on) Accent else Muted, fontSize = 13.sp) }
+                  }
+              }
+          }
+
+          @Composable
+          private fun ThemeBlock() {
+              val mode by ThemeManager.themeMode.collectAsStateWithLifecycle()
+              Block("Тема") {
+                  Chips(listOf("Светлая" to "1", "Тёмная" to "2", "Системная" to "0"), mode) { ThemeManager.setThemeMode(it) }
+              }
+          }
+
+          @Composable
+          private fun PingBlock(onTest: () -> Unit) {
+              var url by remember { mutableStateOf(MmkvManager.decodeSettingsString(AppConfig.PREF_DELAY_TEST_URL).orEmpty()) }
+              fun save(value: String) {
+                  url = value
+                  MmkvManager.encodeSettings(AppConfig.PREF_DELAY_TEST_URL, value.trim())
+              }
+              Block("URL для теста пинга") {
+                  OutlinedTextField(
+                      value = url, onValueChange = { save(it) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                      placeholder = { Text("По умолчанию") }, shape = RoundedCornerShape(14.dp)
+                  )
+                  Chips(
+                      listOf(
+                          "Google" to "https://www.gstatic.com/generate_204",
+                          "Cloudflare" to "https://cp.cloudflare.com/generate_204",
+                          "Apple" to "https://www.apple.com/library/test/success.html"
+                      ), url
+                  ) { save(it) }
+                  Button(onClick = onTest, modifier = Modifier.fillMaxWidth(),
+                      colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)
+                  ) { Text("Проверить пинг") }
+              }
+          }
+
+          @Composable
+          fun MatTvScreen(vm: MainViewModel, onAction: (MainAction) -> Unit, onNavigate: (MainDestination) -> Unit) {
+              MatRoot(vm, onAction, onNavigate) { TvMainScreen(vm, onAction, onNavigate) }
+          }
+
+          @Composable
+          private fun isTv(): Boolean =
+              (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+
+          private fun Modifier.focusRing(shape: Shape): Modifier = composed {
+              var focused by remember { mutableStateOf(false) }
+              onFocusChanged { focused = it.isFocused }.then(if (focused) Modifier.border(3.dp, Fg, shape) else Modifier)
+          }
+
+          // A short-lived page in the home network: the phone opens it by QR and sends the link
+          @Composable
+          private fun ReceiveDialog(onLink: (String) -> Unit, onClose: () -> Unit) {
+              val server = remember { ServerSocket(0) }
+              val address = remember {
+                  localIp()?.let { "http://$it:${server.localPort}/${UUID.randomUUID().toString().take(8)}" }
+              }
+              DisposableEffect(Unit) { onDispose { server.close() } }
+              LaunchedEffect(Unit) {
+                  if (address != null) {
+                      val link = withContext(Dispatchers.IO) { receiveLink(server, "/" + address.substringAfterLast('/')) }
+                      if (link != null) onLink(link)
+                  }
+              }
+              val qr = remember(address) { address?.let { QRCodeDecoder.createQRCode(it, 600)?.asImageBitmap() } }
+              AlertDialog(
+                  onDismissRequest = onClose,
+                  confirmButton = { TextButton(onClick = onClose) { Text("Закрыть") } },
+                  title = { Text("Подписка с телефона") },
+                  text = {
+                      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                          if (address == null) Text("Подключите телевизор к домашней сети")
+                          else {
+                              if (qr != null) Image(qr, "QR-код", Modifier.size(220.dp))
+                              Text("Наведите камеру телефона (тот же Wi-Fi, VPN выключен) и вставьте ссылку")
+                              Text(address)
+                          }
+                      }
+                  }
+              )
+          }
+
+          private fun localIp(): String? = runCatching {
+              NetworkInterface.getNetworkInterfaces().asSequence()
+                  .filter { it.isUp && !it.isLoopback && !it.name.startsWith("tun") }
+                  .flatMap { it.inetAddresses.asSequence() }
+                  .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
+          }.getOrNull()
+
+          private fun receiveLink(server: ServerSocket, path: String): String? {
+              while (!server.isClosed) {
+                  val link = runCatching {
+                      server.accept().use { socket ->
+                          socket.soTimeout = 5000
+                          val input = socket.getInputStream().buffered()
+                          fun line(): String {
+                              val text = StringBuilder()
+                              while (text.length < 4096) {
+                                  val c = input.read()
+                                  if (c < 0 || c == '\n'.code) break
+                                  if (c != '\r'.code) text.append(c.toChar())
+                              }
+                              return text.toString()
+                          }
+                          val request = line().split(" ")
+                          var length = 0
+                          var count = 0
+                          while (count++ < 100) {
+                              val header = line()
+                              if (header.isEmpty()) break
+                              if (header.startsWith("content-length:", ignoreCase = true)) {
+                                  length = header.substringAfter(':').trim().toIntOrNull() ?: 0
+                              }
+                          }
+                          val valid = request.getOrNull(1) == path
+                          var received: String? = null
+                          if (valid && request[0] == "POST" && length in 1..8192) {
+                              val body = ByteArray(length)
+                              var done = 0
+                              while (done < length) {
+                                  val n = input.read(body, done, length - done)
+                                  if (n < 0) break
+                                  done += n
+                              }
+                              val value = URLDecoder.decode(String(body, 0, done).substringAfter("link="), "UTF-8").trim()
+                              if (value.contains("://")) received = value
+                          }
+                          val page = when {
+                              !valid -> "Not found"
+                              received != null -> "<h2>Отправлено. Смотрите на телевизор.</h2>"
+                              else -> "<form method=post><h2>mat</h2><input name=link placeholder='Ссылка подписки' style='width:100%;font-size:18px'><p><button style='font-size:18px'>Отправить</button></form>"
+                          }
+                          val html = "<meta charset=utf-8><meta name=viewport content='width=device-width'>$page".toByteArray()
+                          val status = if (valid) "200 OK" else "404 Not Found"
+                          socket.getOutputStream().apply {
+                              write("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                              write(html)
+                              flush()
+                          }
+                          received
+                      }
+                  }.getOrNull()
+                  if (link != null) return link
+              }
+              return null
           }
 
           private data class Server(val guid: String, val profile: ProfileItem, val ping: Long)
@@ -351,9 +547,9 @@ jobs:
               val title = if (hasFlag) name.substring(4).trim() else name
               val tags = remember(server.guid) { serverTags(server) }
               Row(
-                  Modifier.fillMaxWidth().clip(shape).background(if (selected) Color(0xFF17302A) else Card)
-                      .border(1.dp, if (selected) Accent else Color.White.copy(alpha = 0.06f), shape)
-                      .clickable(onClick = onClick).padding(14.dp),
+                  Modifier.fillMaxWidth().clip(shape).background(if (selected) Selected else Card)
+                      .border(1.dp, if (selected) Accent else Line.copy(alpha = 0.08f), shape)
+                      .focusRing(shape).clickable(onClick = onClick).padding(14.dp),
                   verticalAlignment = Alignment.CenterVertically
               ) {
                   Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Bg), contentAlignment = Alignment.Center) {
@@ -414,7 +610,7 @@ jobs:
               val shape = RoundedCornerShape(24.dp)
               val uri = LocalUriHandler.current
               Column(
-                  Modifier.fillMaxWidth().clip(shape).background(Card).border(1.dp, Color.White.copy(alpha = 0.08f), shape).padding(16.dp),
+                  Modifier.fillMaxWidth().clip(shape).background(Card).border(1.dp, Line.copy(alpha = 0.10f), shape).padding(16.dp),
                   verticalArrangement = Arrangement.spacedBy(10.dp)
               ) {
                   Row(verticalAlignment = Alignment.CenterVertically) {
@@ -454,13 +650,16 @@ jobs:
                   Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                       Text(when { expire <= 0 -> "Срок не указан"; expire * 1000 < System.currentTimeMillis() -> "Подписка истекла"; else -> "Осталось $days дн." },
                           color = Muted, fontSize = 13.sp)
-                      if (info != null) Text(size(used) + " / " + if (total > 0) size(total) else "∞", color = Muted, fontSize = 13.sp)
                   }
-                  if (total > 0) {
-                      Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Bg)) {
-                          Box(Modifier.fillMaxWidth((used.toFloat() / total).coerceIn(0f, 1f)).fillMaxHeight().background(Accent))
-                      }
+                  Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Bg)) {
+                      val part = if (total > 0) (used.toFloat() / total).coerceIn(0f, 1f) else 1f
+                      Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(if (total > 0) Accent else Accent.copy(alpha = 0.35f)))
                   }
+                  Text(
+                      if (info == null) "Панель не передаёт данные о трафике"
+                      else "Трафик: " + size(used) + " из " + (if (total > 0) size(total) else "∞"),
+                      color = Muted, fontSize = 12.sp
+                  )
                   if (announce.isNotBlank()) Text(announce, color = Muted, fontSize = 14.sp)
                   val links = listOf("Поддержка" to info?.supportUrl, "Сайт" to info?.webPageUrl).filter { !it.second.isNullOrBlank() }
                   if (links.isNotEmpty()) {
@@ -487,7 +686,7 @@ jobs:
           private fun MatItem(icon: Int, label: String, onClick: () -> Unit) {
               Row(
                   Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card)
-                      .clickable(onClick = onClick).padding(18.dp),
+                      .focusRing(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(18.dp),
                   verticalAlignment = Alignment.CenterVertically
               ) {
                   Icon(painterResource(icon), null, tint = Accent)
@@ -567,13 +766,94 @@ jobs:
           sed -i '/<application/,/>/{s#android:icon="[^"]*"#android:icon="@drawable/mat_icon"#; s#android:roundIcon="[^"]*"#android:roundIcon="@drawable/mat_icon"#}' AndroidManifest.xml
           grep -q '@drawable/mat_icon' AndroidManifest.xml
 
+      - name: Mat style and name
+        run: |
+          cat > /tmp/style.py <<'PY'
+          import pathlib, re, glob
+          main = pathlib.Path('V2rayNG/app/src/main')
+          theme = main / 'java/com/v2ray/ang/ui/mobile/compose/Theme.kt'
+          t = theme.read_text()
+          colors = {
+              'primary': '4FE0A8', 'onPrimary': '06231A', 'primaryContainer': '17302A', 'onPrimaryContainer': 'F2F5F4',
+              'secondary': '4FE0A8', 'onSecondary': '06231A', 'secondaryContainer': '1D3A32', 'onSecondaryContainer': 'F2F5F4',
+              'background': '0F1417', 'onBackground': 'F2F5F4', 'surface': '0F1417', 'onSurface': 'F2F5F4',
+              'surfaceVariant': '1B2328', 'onSurfaceVariant': 'A9B7B5', 'outline': '3A474D', 'outlineVariant': '263036',
+              'surfaceTint': '4FE0A8', 'surfaceContainerLowest': '0B1012', 'surfaceContainerLow': '151C20',
+              'surfaceContainer': '1B2328', 'surfaceContainerHigh': '212B31', 'surfaceContainerHighest': '28343B',
+          }
+          start = t.index('private val DarkColor')
+          end = t.index('// Semantic Colors')
+          dark = t[start:end]
+          for name, value in colors.items():
+              dark, n = re.subn(r'(\n    %s = Color\(0xFF)[0-9A-Fa-f]{6}' % name, r'\g<1>' + value, dark)
+              assert n == 1, name
+          t = t[:start] + dark + t[end:]
+          light = {'primary': '00875A', 'onPrimary': 'FFFFFF', 'primaryContainer': 'DDF3E9', 'onPrimaryContainer': '101816',
+                   'secondary': '00875A', 'secondaryContainer': 'DDF3E9', 'background': 'F3F6F5', 'surface': 'F3F6F5',
+                   'surfaceTint': '00875A', 'surfaceContainer': 'FFFFFF'}
+          a = t.index('private val LightColor')
+          b = t.index('private val DarkColor')
+          part = t[a:b]
+          for name, value in light.items():
+              part, n = re.subn(r'(\n    %s = Color\(0xFF)[0-9A-Fa-f]{6}' % name, r'\g<1>' + value, part)
+              assert n == 1, name
+          t = t[:a] + part + t[b:]
+          for old, new in [
+              ('dynamicColor && Build', 'false && dynamicColor && Build'),
+              ('val colorConfigType = Color(0xFFf97910)', 'val colorConfigType = Color(0xFF4FE0A8)'),
+              ('val colorFabActive = Color(0xFFf97910)', 'val colorFabActive = Color(0xFF4FE0A8)'),
+              ('colorScheme = colorScheme\n',
+               'colorScheme = colorScheme,\n            shapes = androidx.compose.material3.Shapes(\n'
+               '                extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),\n'
+               '                small = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),\n'
+               '                medium = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),\n'
+               '                large = androidx.compose.foundation.shape.RoundedCornerShape(24.dp))\n'),
+              ('import androidx.compose.ui.Modifier\n', 'import androidx.compose.ui.Modifier\nimport androidx.compose.ui.unit.dp\n'),
+          ]:
+              assert old in t, old
+              t = t.replace(old, new, 1)
+          theme.write_text(t)
+          # Visible texts only; the User-Agent and license links keep the original name
+          for f in glob.glob(str(main / 'res/values*/*.xml')):
+              x = pathlib.Path(f)
+              text = x.read_text()
+              new = re.sub(r'(>[^<]*)', lambda m: m.group(1).replace('v2rayNG', 'mat'), text)
+              if new != text:
+                  x.write_text(new)
+          log = main / 'java/com/v2ray/ang/vm/LogcatViewModel.kt'
+          log.write_text(log.read_text().replace('v2rayNG_logcat_', 'mat_logcat_'))
+          PY
+          python3 /tmp/style.py
+
+      - name: Restore signing key
+        env:
+          MAT_KEYSTORE: ${{ secrets.MAT_KEYSTORE }}
+        run: |
+          if [ -z "$MAT_KEYSTORE" ]; then
+            echo "::error::Add the MAT_KEYSTORE secret in Settings, Secrets and variables, Actions"
+            exit 1
+          fi
+          mkdir -p "$HOME/.android"
+          echo "$MAT_KEYSTORE" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
+
+      - name: Mat TV screen
+        run: |
+          F=V2rayNG/app/src/main/java/com/v2ray/ang/ui/tv/main/TvMainActivity.kt
+          sed -i 's/TvMainScreen(mainViewModel, {/MatTvScreen(mainViewModel, {/; s/return@TvMainScreen/return@MatTvScreen/g' $F
+          sed -i 's/^import com.v2ray.ang.ui.mobile.main.MainActivity$/&\nimport com.v2ray.ang.ui.mobile.main.MatTvScreen/' $F
+          grep -q 'MatTvScreen(mainViewModel' $F
+
       - name: Build APK
         run: |
           cd V2rayNG
           chmod +x gradlew
-          ./gradlew assemblePlaystoreDebug -PNDK_VERSION="$NDK_VERSION" -PABI_FILTERS=arm64-v8a
+          ./gradlew assemblePlaystoreDebug -PNDK_VERSION="$NDK_VERSION" -PABI_FILTERS='arm64-v8a;armeabi-v7a'
 
-      - uses: actions/upload-artifact@v7
-        with:
-          archive: false
-          path: V2rayNG/app/build/outputs/apk/playstore/debug/*.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "mat-${{ github.run_number }}" V2rayNG/app/build/outputs/apk/playstore/debug/*.apk \
+            -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "mat ${{ github.run_number }}" \
+            --notes "Phone: arm64-v8a. TV: try armeabi-v7a if arm64 does not install. Based on v2rayNG (GPL-3.0); the changes are in .github/workflows/mat.yml."
